@@ -5944,3 +5944,645 @@ for (var i = 0; i < array_length(_menu.menu_amigos_lista_visivel); i++) {
     });
 }
 "
+obj_network_manager create:"
+/// obj_network_manager - Create
+
+net_players = [];
+net_callbacks = 0;
+
+persistent = true;
+
+// Estado da conexão
+net_connected = false;
+net_busy = false;
+net_status = "Conectando ao servidor...";
+net_error = "";
+
+// Estado da partida
+net_host_session_id = "";
+net_game_status = "waiting";
+net_game_started = false;
+
+// Modalidade da sala
+net_room_mode = "";
+
+// Contagem automática das partidas públicas
+net_auto_start_countdown = 0;
+
+// Dados do tabuleiro recebidos do servidor
+net_board_data = [];
+net_board_data_received = false;
+net_board_data_version = 0;
+
+// Cores
+net_selected_color = "red";
+net_player_color = "red";
+
+//net_client = colyseus_client_create("http://localhost:2567");
+net_client = colyseus_client_create("http://26.3.118.45:2567");
+
+net_room = 0;
+net_lobby_room = 0;
+
+net_room_id = "";
+net_session_id = "";
+
+net_lobby_rooms = [];
+
+
+// --------------------------------------------------
+// REGISTRAR UMA SALA DE JOGO
+// --------------------------------------------------
+
+net_register_room = function(_room) {
+
+    net_room = _room;
+    net_busy = true;
+    net_connected = false;
+
+    net_host_session_id = "";
+    net_game_status = "waiting";
+    net_game_started = false;
+    net_auto_start_countdown = 0;
+
+    // Reiniciar dados do tabuleiro ao entrar em outra sala.
+    net_board_data = [];
+    net_board_data_received = false;
+    net_board_data_version = 0;
+
+    colyseus_on_join(_room, function(_joined_room) {
+
+        net_connected = true;
+        net_busy = false;
+        net_status = "Conectado!";
+        net_error = "";
+
+        net_room_id = colyseus_room_get_id(_joined_room);
+        net_session_id = colyseus_room_get_session_id(_joined_room);
+
+        net_players = [];
+
+        net_callbacks = colyseus_callbacks_create(_joined_room);
+
+        var _state = colyseus_room_get_state(_joined_room);
+
+        if (_state != undefined) {
+
+            var _host_id = colyseus_schema_get(
+                _state,
+                "hostSessionId"
+            );
+
+            if (is_undefined(_host_id)) {
+                net_host_session_id = "";
+            }
+            else {
+                net_host_session_id = _host_id;
+            }
+
+            net_game_status = colyseus_schema_get(
+                _state,
+                "status"
+            );
+
+            net_game_started = (net_game_status == "playing");
+
+            var _countdown = colyseus_schema_get(
+                _state,
+                "autoStartCountdown"
+            );
+
+            if (is_undefined(_countdown)) {
+                net_auto_start_countdown = 0;
+            }
+            else {
+                net_auto_start_countdown = _countdown;
+            }
+        }
+
+        colyseus_listen(
+            net_callbacks,
+            "hostSessionId",
+            function(_value, _previous) {
+
+                if (is_undefined(_value)) {
+                    net_host_session_id = "";
+                }
+                else {
+                    net_host_session_id = _value;
+                }
+            }
+        );
+
+        colyseus_listen(
+            net_callbacks,
+            "status",
+            function(_value, _previous) {
+
+                net_game_status = _value;
+
+                if (_value == "playing") {
+                    net_game_started = true;
+                }
+            }
+        );
+
+        colyseus_listen(
+            net_callbacks,
+            "autoStartCountdown",
+            function(_value, _previous) {
+
+                if (is_undefined(_value)) {
+                    net_auto_start_countdown = 0;
+                }
+                else {
+                    net_auto_start_countdown = _value;
+                }
+            }
+        );
+
+        // Observar jogadores adicionados.
+        colyseus_on_add(
+            net_callbacks,
+            "players",
+            function(_instance, _key) {
+
+                var _player_name = colyseus_schema_get(
+                    _instance,
+                    "name"
+                );
+
+                var _player_color = colyseus_schema_get(
+                    _instance,
+                    "color"
+                );
+
+                if (is_undefined(_player_color) || _player_color == "") {
+                    _player_color = "red";
+                }
+
+                var _player_data = {
+                    session_id: _key,
+                    name: _player_name,
+                    color: _player_color,
+                    schema: _instance
+                };
+
+                net_players[array_length(net_players)] = _player_data;
+
+                if (_key == net_session_id) {
+                    net_player_color = _player_color;
+                }
+
+                show_debug_message(
+                    "PLAYER ADICIONADO | ID: " + string(_key) +
+                    " | NOME: " + string(_player_name) +
+                    " | COR: " + string(_player_color)
+                );
+
+                show_debug_message(
+                    "TOTAL APOS ADICAO: " +
+                    string(array_length(net_players))
+                );
+            }
+        );
+
+        // Observar jogadores removidos.
+        colyseus_on_remove(
+            net_callbacks,
+            "players",
+            function(_instance, _key) {
+
+                show_debug_message("=== ANTES DA REMOCAO ===");
+
+                show_debug_message(
+                    "ID REMOVIDO: " + string(_key)
+                );
+
+                show_debug_message(
+                    "TOTAL ANTES: " +
+                    string(array_length(net_players))
+                );
+
+                for (var i = 0; i < array_length(net_players); i++) {
+
+                    show_debug_message(
+                        "JOGADOR " + string(i) +
+                        " | ID: " + string(net_players[i].session_id) +
+                        " | NOME: " + string(net_players[i].name)
+                    );
+                }
+
+                var _remaining_players = [];
+
+                for (var j = 0; j < array_length(net_players); j++) {
+
+                    if (net_players[j].session_id != _key) {
+
+                        _remaining_players[
+                            array_length(_remaining_players)
+                        ] = net_players[j];
+                    }
+                }
+
+                net_players = _remaining_players;
+
+                show_debug_message(
+                    "PLAYER REMOVIDO | ID: " + string(_key)
+                );
+
+                show_debug_message("=== JOGADORES RESTANTES ===");
+
+                for (var k = 0; k < array_length(net_players); k++) {
+
+                    show_debug_message(
+                        string(net_players[k].session_id) + " | " +
+                        string(net_players[k].name)
+                    );
+                }
+
+                show_debug_message(
+                    "TOTAL: " + string(array_length(net_players))
+                );
+
+                show_debug_message("===========================");
+            }
+        );
+
+        // Receber mensagens do servidor.
+        colyseus_on_message(
+            _joined_room,
+            function(_room_message, _type, _data) {
+
+                // ------------------------------------------
+                // ERRO DE COR
+                // ------------------------------------------
+
+                if (_type == "color_error") {
+
+                    net_error = string(_data);
+                }
+
+                // ------------------------------------------
+                // DADOS DO TABULEIRO
+                // ------------------------------------------
+
+                else if (_type == "board_data") {
+
+                    var _parsed_data = undefined;
+
+                    // O servidor envia os dados como JSON string.
+                    if (is_string(_data)) {
+
+                        _parsed_data = json_parse(_data);
+                    }
+                    else {
+
+                        _parsed_data = _data;
+                    }
+
+                    if (is_array(_parsed_data)) {
+
+                        net_board_data = _parsed_data;
+                        net_board_data_received = true;
+
+                        // Registrar nova versão do tabuleiro.
+                        net_board_data_version++;
+
+                        show_debug_message(
+                            "DADOS DO TABULEIRO RECEBIDOS | VERSÃO: " +
+                            string(net_board_data_version)
+                        );
+
+                        show_debug_message(
+                            "QUANTIDADE DE CASAS: " +
+                            string(array_length(net_board_data))
+                        );
+
+                    }
+                    else {
+
+                        show_debug_message(
+                            "ERRO AO CONVERTER board_data. Tipo recebido: " +
+                            typeof(_data)
+                        );
+                    }
+                }
+            }
+        );
+
+        show_debug_message("=== SALA CONECTADA ===");
+        show_debug_message("Sala: " + net_room_id);
+        show_debug_message("Sessão: " + net_session_id);
+        show_debug_message("Líder: " + string(net_host_session_id));
+        show_debug_message("Modalidade: " + net_room_mode);
+    });
+
+    colyseus_on_error(_room, function(_code, _message) {
+
+        net_connected = false;
+        net_busy = false;
+        net_status = "Erro ao entrar na sala";
+        net_error = _message;
+
+        show_debug_message("ERRO COLYSEUS [" + string(_code) + "]");
+        show_debug_message(_message);
+    });
+};
+
+
+// --------------------------------------------------
+// CRIAR PARTIDA PRIVADA
+// --------------------------------------------------
+
+
+/// obj_network_manager - net_create_private
+
+net_create_private = function(_player_name, _player_color, _player_character) {
+
+    if (net_busy || net_connected) return;
+
+    var _steam = instance_find(obj_steam, 0);
+
+    if (_steam == noone || _steam.steam_player_id_string == "") {
+        net_error = "Nao foi possivel obter sua identidade Steam.";
+        return;
+    }
+
+    _player_name = _steam.steam_player_name;
+
+    net_room_mode = "private";
+    net_selected_color = _player_color;
+
+    var _options = {
+        mode: "private",
+        playerName: _player_name,
+        steamId: _steam.steam_player_id_string,
+        selectedColor: _player_color,
+        selectedCharacter: _player_character
+    };
+
+    net_status = "Criando partida privada...";
+    net_error = "";
+
+    var _new_room = colyseus_client_create_room(
+        net_client,
+        "my_room",
+        json_stringify(_options)
+    );
+
+    net_register_room(_new_room);
+};
+
+
+// --------------------------------------------------
+// ENTRAR EM PARTIDA PRIVADA PELO CÓDIGO
+// --------------------------------------------------
+
+
+/// obj_network_manager - net_join_private
+
+net_join_private = function(_room_id, _player_name, _player_color, _player_character) {
+
+    if (net_busy || net_connected) return;
+
+    if (string_length(string_trim(_room_id)) != 6) {
+        net_error = "O código deve ter 6 caracteres.";
+        return;
+    }
+
+    var _steam = instance_find(obj_steam, 0);
+
+    if (_steam == noone || _steam.steam_player_id_string == "") {
+        net_error = "Nao foi possivel obter sua identidade Steam.";
+        return;
+    }
+
+    _player_name = _steam.steam_player_name;
+
+    net_room_mode = "private";
+    net_selected_color = _player_color;
+
+    var _options = {
+        playerName: _player_name,
+        steamId: _steam.steam_player_id_string,
+        mode: "private",
+        selectedColor: _player_color,
+        selectedCharacter: _player_character
+    };
+
+    net_status = "Verificando sala privada...";
+    net_error = "";
+
+    var _new_room = colyseus_client_join_by_id(
+        net_client,
+        string_trim(_room_id),
+        json_stringify(_options)
+    );
+
+    net_register_room(_new_room);
+};
+
+
+// --------------------------------------------------
+// PROCURAR PARTIDA PÚBLICA ALEATÓRIA
+// --------------------------------------------------
+
+
+/// obj_network_manager - net_find_public
+
+net_find_public = function(_player_name, _player_color, _player_character) {
+
+    if (net_busy || net_connected) return;
+
+    var _steam = instance_find(obj_steam, 0);
+
+    if (_steam == noone || _steam.steam_player_id_string == "") {
+        net_error = "Nao foi possivel obter sua identidade Steam.";
+        return;
+    }
+
+    _player_name = _steam.steam_player_name;
+
+    net_room_mode = "public";
+    net_selected_color = _player_color;
+
+    var _options = {
+        mode: "public",
+        playerName: _player_name,
+        steamId: _steam.steam_player_id_string,
+        selectedColor: _player_color,
+        selectedCharacter: _player_character
+    };
+
+    net_status = "Procurando partida...";
+    net_error = "";
+
+    var _new_room = colyseus_client_join_or_create(
+        net_client,
+        "my_room",
+        json_stringify(_options)
+    );
+
+    net_register_room(_new_room);
+};
+
+
+
+// --------------------------------------------------
+// ENTRAR EM UMA PARTIDA PÚBLICA ESPECÍFICA
+// --------------------------------------------------
+
+
+/// obj_network_manager - net_join_public
+
+net_join_public = function(_room_id, _player_name, _player_color, _player_character) {
+
+    if (net_busy || net_connected) return;
+
+    if (string_length(string_trim(_room_id)) != 6) {
+        net_error = "O código deve ter 6 caracteres.";
+        return;
+    }
+
+    var _steam = instance_find(obj_steam, 0);
+
+    if (_steam == noone || _steam.steam_player_id_string == "") {
+        net_error = "Nao foi possivel obter sua identidade Steam.";
+        return;
+    }
+
+    _player_name = _steam.steam_player_name;
+
+    net_room_mode = "public";
+    net_selected_color = _player_color;
+
+    var _options = {
+        playerName: _player_name,
+        steamId: _steam.steam_player_id_string,
+        mode: "public",
+        selectedColor: _player_color,
+        selectedCharacter: _player_character
+    };
+
+    net_status = "Verificando sala pública...";
+    net_error = "";
+
+    var _new_room = colyseus_client_join_by_id(
+        net_client,
+        string_trim(_room_id),
+        json_stringify(_options)
+    );
+
+    net_register_room(_new_room);
+};
+
+
+
+// --------------------------------------------------
+// CONECTAR AO DIRETÓRIO DE PARTIDAS COLYSEUS
+// --------------------------------------------------
+
+net_connect_lobby = function() {
+
+    net_lobby_rooms = [];
+
+    net_lobby_room = colyseus_client_join_or_create(
+        net_client,
+        "lobby",
+        "{}"
+    );
+
+    colyseus_on_join(net_lobby_room, function(_room) {
+
+        show_debug_message("=== DIRETORIO CONECTADO ===");
+    });
+
+    colyseus_on_error(net_lobby_room, function(_code, _message) {
+
+        show_debug_message(
+            "ERRO NO DIRETORIO [" +
+            string(_code) + "]: " + _message
+        );
+    });
+
+    colyseus_on_message(
+        net_lobby_room,
+        function(_room, _type, _data) {
+
+            if (_type == "rooms_begin") {
+
+                net_lobby_rooms = [];
+            }
+            else if (_type == "public_room") {
+
+                if (is_struct(_data)) {
+
+                    var _found = false;
+
+                    for (var i = 0; i < array_length(net_lobby_rooms); i++) {
+
+                        if (net_lobby_rooms[i].roomId == _data.roomId) {
+
+                            net_lobby_rooms[i] = _data;
+                            _found = true;
+                            break;
+                        }
+                    }
+
+                    if (!_found) {
+
+                        net_lobby_rooms[
+                            array_length(net_lobby_rooms)
+                        ] = _data;
+                    }
+
+                    show_debug_message(
+                        "PARTIDA RECEBIDA: " + _data.roomId
+                    );
+
+                } else {
+
+                    show_debug_message(
+                        "ERRO: Dados da partida não são um struct."
+                    );
+                }
+            }
+            else if (_type == "rooms_end") {
+
+                show_debug_message(
+                    "TOTAL DE PARTIDAS: " +
+                    string(array_length(net_lobby_rooms))
+                );
+            }
+        }
+    );
+};
+
+
+// --------------------------------------------------
+// INICIAR A LISTAGEM PÚBLICA
+// --------------------------------------------------
+
+net_connect_lobby();
+"
+obj_network_manager ckean up:"/// obj_network_manager - Clean Up
+
+if (net_room != 0) {
+    colyseus_room_leave(net_room);
+    colyseus_room_free(net_room);
+}
+
+if (net_lobby_room != 0) {
+    colyseus_room_leave(net_lobby_room);
+    colyseus_room_free(net_lobby_room);
+}
+
+if (net_client != 0) {
+    colyseus_client_free(net_client);
+}"
+obj_network_manager step:"/// obj_network_manager - Step
+
+// Processar eventos e atualizações do Colyseus.
+colyseus_process();
+"
