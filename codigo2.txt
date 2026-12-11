@@ -1,0 +1,4462 @@
+obj_jogo create:"/// obj_jogo - Create
+
+id_bloco = [
+    0,1,1,1,2,3,3,3,
+    4,5,5,5,6,7,8,9,
+    10,11,12,13,14,15,15,15,
+    16,17,18,18,19,20,21,20
+];
+
+qtd_blocks = 32;
+
+// Indica se as imagens já foram atualizadas.
+board_visuals_loaded = false;
+
+// Última versão aplicada.
+board_data_version_applied = -1;
+
+// --------------------------------------------------
+// ANIMAÇÃO DE QUEDA DOS BLOCOS
+// --------------------------------------------------
+
+block_offset = array_create(qtd_blocks, 800);
+
+block_current = 0;
+block_lerp_speed = 0.08;
+block_interval = 5;
+block_timer = 0;
+
+// --------------------------------------------------
+// NOMES DAS CASAS
+// --------------------------------------------------
+
+board_nomes = [
+    "Início",
+    "Granada",
+    "Sevilha",
+    "Madri",
+    "Bali",
+    "Hong Kong",
+    "Pequim",
+    "Kansai",
+    "Prisão",
+    "Veneza",
+    "Milão",
+    "Roma",
+    "Sorte",
+    "Hamburgo",
+    "Chipre",
+    "Berlim",
+    "Copa do Mundo",
+    "Londres",
+    "Rio de Janeiro",
+    "Sydney",
+    "Sorte",
+    "Chicago",
+    "Las Vegas",
+    "Nova Iorque",
+    "Volta ao Mundo",
+    "Egito",
+    "Lion",
+    "Paris",
+    "Sorte",
+    "São Paulo",
+    "Impostos",
+    "Dubai"
+];
+
+// --------------------------------------------------
+// CONFIGURAÇÕES DOS TEXTOS ISOMÉTRICOS
+// --------------------------------------------------
+
+texto_iso_largura = 55;
+texto_iso_inclinacao = 28;
+
+texto_iso_profundidade_x = 18;
+texto_iso_profundidade_y = 12;
+
+texto_iso_offset_x = 0;
+texto_iso_offset_y = -12;
+
+texto_iso_inferior_puxar_esquerda = 10;
+
+// Somente grupos 2 e 4: deslocar os dois cantos superiores.
+texto_iso_superior_puxar_esquerda_grupo24 = 8;
+
+// --------------------------------------------------
+// AJUSTES SEPARADOS POR GRUPO
+// --------------------------------------------------
+
+texto_iso_grupo1_x = -12;
+texto_iso_grupo1_y = 33;
+
+texto_iso_grupo2_x = 34.4;
+texto_iso_grupo2_y = 33;
+
+texto_iso_grupo3_x = -12;
+texto_iso_grupo3_y = 33;
+
+texto_iso_grupo4_x = 34.4;
+texto_iso_grupo4_y = 33;
+
+// --------------------------------------------------
+// CACHE DOS TEXTOS
+// --------------------------------------------------
+
+board_texto_sprites = array_create(qtd_blocks, -1);
+board_texto_valores = array_create(qtd_blocks, "");
+
+// --------------------------------------------------
+// FUNÇÃO: CRIAR SPRITE DO TEXTO
+// --------------------------------------------------
+
+board_criar_sprite_texto = function(_texto) {
+
+    if (_texto == "") return -1;
+
+    draw_set_font(fnt_city);
+
+    var _escala_texto = 1;
+
+    var _largura_texto =
+        string_width(_texto) * _escala_texto;
+
+    var _altura_texto =
+        string_height(_texto) * _escala_texto;
+
+    var _margem = 12;
+
+    var _largura = max(
+        16,
+        ceil(_largura_texto + _margem * 2)
+    );
+
+    var _altura = max(
+        16,
+        ceil(_altura_texto + _margem * 2)
+    );
+
+    // --------------------------------------------------
+    // CRIAR SURFACE
+    // --------------------------------------------------
+
+    var _surface = surface_create(
+        _largura,
+        _altura
+    );
+
+    if (!surface_exists(_surface)) {
+        return -1;
+    }
+
+    surface_set_target(_surface);
+
+    draw_clear_alpha(c_black, 0);
+
+    draw_set_font(fnt_city);
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+
+    draw_set_color(c_white);
+    draw_set_alpha(1);
+
+    // --------------------------------------------------
+    // DESENHAR TEXTO ORIGINAL
+    // --------------------------------------------------
+
+    draw_text_transformed_contour(
+        _largura / 2,
+        _altura / 2,
+        _texto,
+        _escala_texto,
+        _escala_texto,
+        0,
+        5,
+        c_white,
+        make_colour_rgb(16, 20, 31)
+    );
+
+    surface_reset_target();
+
+    // ==================================================
+    // CENTRALIZAR A ÁREA VISÍVEL DO NOME
+    // ==================================================
+
+    // Identificar os pixels realmente desenhados.
+    // Isso evita que as margens transparentes deixem
+    // nomes de comprimentos diferentes desalinhados.
+
+    var _pixel_buffer = buffer_create(
+        _largura * _altura * 4,
+        buffer_fixed,
+        1
+    );
+
+    buffer_get_surface(
+        _pixel_buffer,
+        _surface,
+        0
+    );
+
+    var _min_pixel_x = _largura;
+    var _max_pixel_x = -1;
+
+    // --------------------------------------------------
+    // LOCALIZAR EXTREMIDADES DO TEXTO
+    // --------------------------------------------------
+
+    for (var _py = 0; _py < _altura; _py++) {
+
+        for (var _px = 0; _px < _largura; _px++) {
+
+            var _pixel_offset =
+                (_py * _largura + _px) * 4;
+
+            // Canal alpha da surface RGBA.
+            var _alpha_pixel = buffer_peek(
+                _pixel_buffer,
+                _pixel_offset + 3,
+                buffer_u8
+            );
+
+            if (_alpha_pixel > 0) {
+
+                _min_pixel_x = min(
+                    _min_pixel_x,
+                    _px
+                );
+
+                _max_pixel_x = max(
+                    _max_pixel_x,
+                    _px
+                );
+            }
+        }
+    }
+
+    buffer_delete(_pixel_buffer);
+
+    // --------------------------------------------------
+    // CALCULAR CORREÇÃO HORIZONTAL
+    // --------------------------------------------------
+
+    var _ajuste_centro_x = 0;
+
+    if (_max_pixel_x >= _min_pixel_x) {
+
+        var _centro_real_texto =
+            (_min_pixel_x + _max_pixel_x) / 2;
+
+        var _centro_surface =
+            (_largura - 1) / 2;
+
+        _ajuste_centro_x =
+            _centro_surface - _centro_real_texto;
+    }
+
+    // --------------------------------------------------
+    // REDESENHAR TEXTO CENTRALIZADO
+    // --------------------------------------------------
+
+    if (abs(_ajuste_centro_x) > 0.01) {
+
+        surface_set_target(_surface);
+
+        draw_clear_alpha(c_black, 0);
+
+        draw_set_font(fnt_city);
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+
+        draw_set_color(c_white);
+        draw_set_alpha(1);
+
+        draw_text_transformed_contour(
+            _largura / 2 + _ajuste_centro_x,
+            _altura / 2,
+            _texto,
+            _escala_texto,
+            _escala_texto,
+            0,
+            5,
+            c_white,
+            make_colour_rgb(16, 20, 31)
+        );
+
+        surface_reset_target();
+    }
+
+    // --------------------------------------------------
+    // TRANSFORMAR SURFACE EM SPRITE
+    // --------------------------------------------------
+
+    var _sprite = sprite_create_from_surface(
+        _surface,
+        0,
+        0,
+        _largura,
+        _altura,
+        false,
+        false,
+        0,
+        0
+    );
+
+    surface_free(_surface);
+
+    // Restaurar desenho.
+    draw_set_halign(fa_left);
+    draw_set_valign(fa_top);
+    draw_set_color(c_white);
+    draw_set_alpha(1);
+
+    return _sprite;
+};
+
+// --------------------------------------------------
+// FUNÇÃO: ATUALIZAR CACHE DOS TEXTOS
+// --------------------------------------------------
+
+board_atualizar_textos = function() {
+
+    for (var _i = 0; _i < qtd_blocks; _i++) {
+
+        var _nome = board_nomes[_i];
+
+        if (board_texto_valores[_i] == _nome) {
+            continue;
+        }
+
+        if (board_texto_sprites[_i] != -1) {
+
+            if (sprite_exists(board_texto_sprites[_i])) {
+                sprite_delete(board_texto_sprites[_i]);
+            }
+        }
+
+        board_texto_sprites[_i] = -1;
+        board_texto_valores[_i] = _nome;
+
+        if (
+            _i == 0 ||
+            _i == 8 ||
+            _i == 16 ||
+            _i == 24
+        ) {
+            continue;
+        }
+
+        board_texto_sprites[_i] =
+            board_criar_sprite_texto(_nome);
+    }
+};
+
+// --------------------------------------------------
+// FUNÇÃO: DESENHAR TEXTO ISOMÉTRICO
+// --------------------------------------------------
+
+board_desenhar_texto_iso = function(
+    _indice,
+    _pos_x,
+    _pos_y,
+    _escala
+) {
+
+    if (_indice < 0 || _indice >= qtd_blocks) {
+        return;
+    }
+
+    var _sprite = board_texto_sprites[_indice];
+
+    if (_sprite == -1) return;
+    if (!sprite_exists(_sprite)) return;
+
+    var _grupo = 0;
+
+    var _offset_x = 0;
+    var _offset_y = 0;
+
+    if (_indice >= 1 && _indice <= 7) {
+
+        _grupo = 1;
+
+        _offset_x = texto_iso_grupo1_x;
+        _offset_y = texto_iso_grupo1_y;
+
+    }
+    else if (_indice >= 9 && _indice <= 15) {
+
+        _grupo = 2;
+
+        _offset_x = texto_iso_grupo2_x;
+        _offset_y = texto_iso_grupo2_y;
+
+    }
+    else if (_indice >= 17 && _indice <= 23) {
+
+        _grupo = 3;
+
+        _offset_x = texto_iso_grupo3_x;
+        _offset_y = texto_iso_grupo3_y;
+
+    }
+    else if (_indice >= 25 && _indice <= 31) {
+
+        _grupo = 4;
+
+        _offset_x = texto_iso_grupo4_x;
+        _offset_y = texto_iso_grupo4_y;
+
+    }
+    else {
+
+        return;
+    }
+
+    // --------------------------------------------------
+    // CENTRO DO TEXTO
+    // --------------------------------------------------
+
+    var _centro_x =
+        _pos_x +
+        texto_iso_offset_x * _escala +
+        _offset_x;
+
+    var _centro_y =
+        _pos_y +
+        texto_iso_offset_y * _escala +
+        _offset_y;
+
+    // --------------------------------------------------
+    // DIMENSÕES DA PROJEÇÃO
+    // --------------------------------------------------
+
+    var _meia_largura =
+        texto_iso_largura * _escala * 0.5;
+
+    var _meia_inclinacao =
+        texto_iso_inclinacao * _escala * 0.5;
+
+    var _profundidade_x =
+        texto_iso_profundidade_x * _escala * 0.5;
+
+    var _profundidade_y =
+        texto_iso_profundidade_y * _escala * 0.5;
+
+    // --------------------------------------------------
+    // VETORES DA PERSPECTIVA
+    // --------------------------------------------------
+
+    var _vetor_largura_x = _meia_largura;
+    var _vetor_largura_y = 0;
+
+    var _vetor_profundidade_x = 0;
+    var _vetor_profundidade_y = _profundidade_y;
+
+    if (_grupo == 1 || _grupo == 3) {
+
+        _vetor_largura_y = _meia_inclinacao;
+        _vetor_profundidade_x = -_profundidade_x;
+
+    }
+    else {
+
+        _vetor_largura_y = -_meia_inclinacao;
+        _vetor_profundidade_x = _profundidade_x;
+    }
+
+    // --------------------------------------------------
+    // CANTO SUPERIOR ESQUERDO
+    // --------------------------------------------------
+
+    var _x1 =
+        _centro_x -
+        _vetor_largura_x -
+        _vetor_profundidade_x;
+
+    var _y1 =
+        _centro_y -
+        _vetor_largura_y -
+        _vetor_profundidade_y;
+
+    // --------------------------------------------------
+    // CANTO SUPERIOR DIREITO
+    // --------------------------------------------------
+
+    var _x2 =
+        _centro_x +
+        _vetor_largura_x -
+        _vetor_profundidade_x;
+
+    var _y2 =
+        _centro_y +
+        _vetor_largura_y -
+        _vetor_profundidade_y;
+
+    // --------------------------------------------------
+    // CANTO INFERIOR DIREITO
+    // --------------------------------------------------
+
+    var _x3 =
+        _centro_x +
+        _vetor_largura_x +
+        _vetor_profundidade_x;
+
+    var _y3 =
+        _centro_y +
+        _vetor_largura_y +
+        _vetor_profundidade_y;
+
+    // --------------------------------------------------
+    // CANTO INFERIOR ESQUERDO
+    // --------------------------------------------------
+
+    var _x4 =
+        _centro_x -
+        _vetor_largura_x +
+        _vetor_profundidade_x;
+
+    var _y4 =
+        _centro_y -
+        _vetor_largura_y +
+        _vetor_profundidade_y;
+
+    // --------------------------------------------------
+    // PUXAR SOMENTE AS PONTAS INFERIORES
+    // --------------------------------------------------
+
+    var _puxar_inferior =
+        texto_iso_inferior_puxar_esquerda * _escala;
+
+    _x3 -= _puxar_inferior;
+    _x4 -= _puxar_inferior;
+
+    // --------------------------------------------------
+    // GRUPOS 2 E 4: PUXAR SOMENTE OS CANTOS SUPERIORES
+    // MANTER OS CANTOS INFERIORES INALTERADOS
+    // --------------------------------------------------
+
+    if (_grupo == 2 || _grupo == 4) {
+
+        var _puxar_superior =
+            texto_iso_superior_puxar_esquerda_grupo24 * _escala;
+
+        _x1 -= _puxar_superior;
+        _x2 -= _puxar_superior;
+    }
+
+    // --------------------------------------------------
+    // DESENHAR TEXTO ISOMÉTRICO
+    // --------------------------------------------------
+
+    // Escalar a largura e a profundidade em torno do centro do texto.
+    var _escala_largura = 0.60;
+    var _escala_profundidade = 0.85;
+    var _ancora_x = (_x1 + _x2 + _x3 + _x4) * 0.25;
+    var _ancora_y = (_y1 + _y2 + _y3 + _y4) * 0.25;
+
+    var _aumento_profundidade = _escala_profundidade - _escala_largura;
+    var _ajuste_x = ((_x3 + _x4) * 0.5 - _ancora_x) * _aumento_profundidade;
+    var _ajuste_y = ((_y3 + _y4) * 0.5 - _ancora_y) * _aumento_profundidade;
+
+    _x1 = lerp(_ancora_x, _x1, _escala_largura) - _ajuste_x;
+    _y1 = lerp(_ancora_y, _y1, _escala_largura) - _ajuste_y;
+    _x2 = lerp(_ancora_x, _x2, _escala_largura) - _ajuste_x;
+    _y2 = lerp(_ancora_y, _y2, _escala_largura) - _ajuste_y;
+    _x3 = lerp(_ancora_x, _x3, _escala_largura) + _ajuste_x;
+    _y3 = lerp(_ancora_y, _y3, _escala_largura) + _ajuste_y;
+    _x4 = lerp(_ancora_x, _x4, _escala_largura) + _ajuste_x;
+    _y4 = lerp(_ancora_y, _y4, _escala_largura) + _ajuste_y;
+
+    var _filtro_anterior = gpu_get_texfilter();
+    gpu_set_texfilter(true);
+
+    draw_sprite_pos(
+        _sprite,
+        0,
+        _x1, _y1,
+        _x2, _y2,
+        _x3, _y3,
+        _x4, _y4,
+        1
+    );
+
+    gpu_set_texfilter(_filtro_anterior);
+};
+
+// --------------------------------------------------
+// CRIAR TEXTOS INICIAIS
+// --------------------------------------------------
+
+board_atualizar_textos();
+"
+obj_jogo clean up:"
+/// obj_jogo - Clean Up
+
+for (
+    var _i = 0;
+    _i < array_length(board_texto_sprites);
+    _i++
+) {
+
+    var _sprite = board_texto_sprites[_i];
+
+    if (_sprite != -1) {
+
+        if (sprite_exists(_sprite)) {
+            sprite_delete(_sprite);
+        }
+    }
+}
+
+board_texto_sprites = [];
+board_texto_valores = [];
+"
+obj_jogo step :"
+/// obj_jogo - Step
+
+// --------------------------------------------------
+// ATUALIZAR TABULEIRO COM DADOS DO SERVIDOR
+// --------------------------------------------------
+
+var _net = instance_find(obj_network_manager, 0);
+
+if (_net != noone) {
+
+    if (
+        variable_instance_exists(_net, "net_board_data_received") &&
+        variable_instance_exists(_net, "net_board_data") &&
+        variable_instance_exists(_net, "net_board_data_version")
+    ) {
+
+        if (
+            _net.net_board_data_received &&
+            board_data_version_applied != _net.net_board_data_version
+        ) {
+
+            var _board_data = _net.net_board_data;
+
+            for (var i = 0; i < array_length(_board_data); i++) {
+
+                var _cell = _board_data[i];
+
+                if (is_struct(_cell)) {
+
+                    var _position = _cell.position;
+                    var _sprite_index = _cell.spriteIndex;
+
+                    if (
+                        !is_undefined(_position) &&
+                        !is_undefined(_sprite_index)
+                    ) {
+
+                        if (
+                            _position >= 0 &&
+                            _position < qtd_blocks
+                        ) {
+
+                            id_bloco[_position] = _sprite_index;
+
+                            // ----------------------------------
+                            // ATUALIZAR NOME DA CASA
+                            // ----------------------------------
+
+                            if (
+                                variable_struct_exists(
+                                    _cell,
+                                    "name"
+                                )
+                            ) {
+
+                                board_nomes[_position] =
+                                    string(_cell.name);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Atualizar os sprites dos textos.
+            board_atualizar_textos();
+
+            // Registrar versão aplicada.
+            board_data_version_applied =
+                _net.net_board_data_version;
+
+            board_visuals_loaded = true;
+
+            show_debug_message(
+                "TABULEIRO ATUALIZADO | VERSÃO: " +
+                string(board_data_version_applied)
+            );
+        }
+    }
+}
+
+// --------------------------------------------------
+// ANIMAÇÃO DE QUEDA DOS BLOCOS
+// --------------------------------------------------
+
+// Iniciar a queda do próximo bloco.
+block_timer++;
+
+if (
+    block_timer >= block_interval &&
+    block_current < qtd_blocks
+) {
+
+    block_current++;
+    block_timer = 0;
+}
+
+// Atualizar todos os blocos que já começaram a cair.
+for (var i = 0; i < block_current; i++) {
+
+    block_offset[i] = lerp(
+        block_offset[i],
+        0,
+        block_lerp_speed
+    );
+
+    if (block_offset[i] < 0.1) {
+        block_offset[i] = 0;
+    }
+}
+"
+obj_jogo draw:"/// obj_jogo - Draw
+
+var cam_x = camera_get_view_width(view_camera[0]);
+var cam_y = camera_get_view_height(view_camera[0]);
+
+var mesa_y = 170;
+var block_scale = 1.60;
+var dist_x = 73 * (block_scale / 1.75);
+var dist_y = 37 * (block_scale / 1.75);
+
+var _inicio_x = cam_x * 0.5;
+var _inicio_y = cam_y * 0.5 + mesa_y + 100;
+var _centro_y = _inicio_y - 8 * dist_y;
+var _zoom = 1.00;
+
+var _matriz_anterior = matrix_get(matrix_world);
+var _matriz_zoom = matrix_build(
+    _inicio_x * (1 - _zoom), _centro_y * (1 - _zoom), 0,
+    0, 0, 0,
+    _zoom, _zoom, 1
+);
+matrix_set(matrix_world, matrix_multiply(_matriz_zoom, _matriz_anterior));
+
+// Calcular as posições uma vez para os blocos e seus nomes.
+var _posicoes_x = array_create(qtd_blocks, _inicio_x);
+var _posicoes_y = array_create(qtd_blocks, _inicio_y);
+
+for (var i = 0; i < qtd_blocks; i++) {
+    if (i <= 8) {
+        _posicoes_x[i] -= i * dist_x;
+    } else if (i <= 24) {
+        _posicoes_x[i] += (i - 16) * dist_x;
+    } else {
+        _posicoes_x[i] += (32 - i) * dist_x;
+    }
+
+    _posicoes_y[i] -= min(i, 32 - i) * dist_y + block_offset[i];
+}
+
+// Preservar a ordem de sobreposição dos blocos.
+for (var i = min(qtd_blocks - 1, 16); i >= 1; i--) {
+    desenhar_bloco_com_casa(
+        spr_bloco, id_bloco[i], _posicoes_x[i], _posicoes_y[i],
+        block_scale, block_scale, 0, c_white, 1, i
+    );
+}
+
+for (var i = 17; i < qtd_blocks; i++) {
+    desenhar_bloco_com_casa(
+        spr_bloco, id_bloco[i], _posicoes_x[i], _posicoes_y[i],
+        block_scale, block_scale, 0, c_white, 1, i
+    );
+}
+
+if (qtd_blocks > 0) {
+    draw_sprite_ext(
+        spr_bloco, id_bloco[0], _posicoes_x[0], _posicoes_y[0],
+        block_scale, block_scale, 0, c_white, 1
+    );
+}
+
+draw_set_alpha(1);
+draw_set_color(c_white);
+
+var _filtro_anterior = gpu_get_texfilter();
+gpu_set_texfilter(false);
+
+for (var i = 1; i < qtd_blocks; i++) {
+    if (i mod 8 != 0) {
+        board_desenhar_texto_iso(i, _posicoes_x[i], _posicoes_y[i], block_scale);
+    }
+}
+
+gpu_set_texfilter(_filtro_anterior);
+matrix_set(matrix_world, _matriz_anterior);
+
+// Exibir o nome completo ao passar o mouse sobre o terreno.
+var _terreno_hover = -1;
+var _distancia_hover = 1;
+for (var i = 1; i < qtd_blocks; i++) {
+    if (i mod 8 == 0 || i >= block_current) continue;
+
+    var _distancia = abs(mouse_x - _posicoes_x[i]) / dist_x
+        + abs(mouse_y - _posicoes_y[i]) / dist_y;
+
+    if (_distancia < _distancia_hover) {
+        _distancia_hover = _distancia;
+        _terreno_hover = i;
+    }
+}
+
+if (_terreno_hover >= 0) {
+    var _nome = board_nomes[_terreno_hover];
+    var _fonte_anterior = draw_get_font();
+    var _escala_rotulo = 0.65;
+    var _margem = 8;
+
+    draw_set_font(fnt_city);
+    var _largura = string_width(_nome) * _escala_rotulo + _margem * 2;
+    var _altura = string_height(_nome) * _escala_rotulo + _margem * 2;
+    var _x_rotulo = clamp(mouse_x + 14, 0, max(0, cam_x - _largura));
+    var _y_rotulo = clamp(mouse_y - _altura - 10, 0, max(0, cam_y - _altura));
+
+    draw_set_alpha(1);
+    draw_set_color(make_colour_rgb(16, 20, 31));
+    draw_rectangle(_x_rotulo, _y_rotulo, _x_rotulo + _largura, _y_rotulo + _altura, false);
+
+    draw_set_color(c_white);
+    draw_set_halign(fa_left);
+    draw_set_valign(fa_top);
+    draw_text_transformed(
+        _x_rotulo + _margem, _y_rotulo + _margem,
+        _nome, _escala_rotulo, _escala_rotulo, 0
+    );
+    draw_set_font(_fonte_anterior);
+}
+
+draw_set_alpha(1);
+draw_set_color(c_white);
+draw_set_halign(fa_left);
+draw_set_valign(fa_top);"
+
+obj_partida create:"/// obj_partida - Create
+
+depth = -100;
+
+sprites_personagens = [
+    spr_player1,
+    spr_player2,
+    spr_player3,
+    spr_player4
+];
+
+sprites_icones_personagens = [
+    spr_icon_player1,
+    spr_icon_player2,
+    spr_icon_player3,
+    spr_icon_player4
+];
+
+partida_jogadores = [];
+partida_visuais = [];
+
+partida_turno_atual = "";
+partida_turno_anterior = "";
+
+partida_e_meu_turno = false;
+
+partida_dado1 = 0;
+partida_dado2 = 0;
+
+partida_tem_rolagem = false;
+partida_tem_movimento = false;
+
+partida_rolagem_solicitada = false;
+partida_movimento_enviado = false;
+
+partida_inicio_turno_ms = 0;
+partida_contagem_rolagem = -1;
+
+partida_botao_ativo = false;
+partida_botao_texto = "";
+
+partida_erro = "";
+
+partida_dinheiro_anterior = [];
+partida_dinheiro_animacoes = [];
+
+partida_mostrar_primeiro_jogador = false;
+partida_primeiro_jogador_nome = "";
+partida_primeiro_jogador_session_id = "";
+
+partida_mostrar_rolagem_extra = false;
+partida_rolagem_extra_nome = "";
+partida_rolagem_extra_session_id = "";
+partida_rolagem_extra_motivo = "";
+
+partida_rolagem_extra_disponivel = false;
+
+// --------------------------------------------------
+// SISTEMA DA PRISÃO
+// --------------------------------------------------
+
+partida_mostrar_prisao = false;
+partida_prisao_nome = "";
+partida_prisao_session_id = "";
+partida_prisao_motivo = "";
+
+partida_jogador_preso = false;
+partida_tentativas_prisao = 0;
+partida_dividas_disponiveis = 1;
+
+partida_prisao_menu_ativo = false;
+partida_prisao_botoes = [];
+
+partida_prisao_acao_solicitada = false;
+
+// Indica que os dados exibidos são de uma tentativa de duplas.
+partida_prisao_tentativa_em_andamento = false;
+
+// Controle da pausa dos popups.
+partida_popup_ativo = false;
+partida_popup_ativo_anterior = false;
+
+// Controle da chegada antes de exibir anúncios de destino.
+partida_movimento_anuncio_pendente = false;
+partida_turno_estava_movendo = false;
+partida_chegada_enviada = false;
+
+partida_formatar_dinheiro = function(_valor) {
+    var _numero = string(floor(_valor));
+    var _resultado = "";
+    var _contador = 0;
+
+    for (var _i = string_length(_numero); _i >= 1; _i--) {
+        _resultado = string_char_at(_numero, _i) + _resultado;
+        _contador++;
+
+        if (_contador mod 3 == 0 && _i > 1) {
+            _resultado = "." + _resultado;
+        }
+    }
+
+    return _resultado;
+};
+
+// Animação dos dados
+partida_dados_visiveis = false;
+partida_dados_hover = false;
+partida_dados_estavam_visiveis = false;
+
+partida_escala_dados = 4;
+partida_espacamento_dados = -sprite_get_width(spr_dado1) * partida_escala_dados * .75;
+
+partida_dados_animacao_inicio_ms = current_time;
+partida_dados_indice_animacao = 0;
+partida_dados_angulo = -10;
+
+partida_velocidade = 0.16;
+partida_escala_personagem = 1.25;
+
+partida_buscar_visual = function(_session_id) {
+    for (var _i = 0; _i < array_length(partida_visuais); _i++) {
+        if (partida_visuais[_i].session_id == _session_id) {
+            return _i;
+        }
+    }
+
+    return -1;
+};
+
+// Calcular centro de casa
+
+partida_centro_casa = function(_indice) {
+    var _cam_x = camera_get_view_width(view_camera[0]);
+    var _cam_y = camera_get_view_height(view_camera[0]);
+
+    var _mesa_x = -45;
+    var _mesa_y = 140;
+    var _escala = 1.60;
+
+    var _dist_x = 73 * (_escala / 1.75);
+    var _dist_y = 37 * (_escala / 1.75);
+
+    var _pos_x = 0;
+    var _pos_y = 0;
+
+    if (_indice == 0) {
+        _pos_x = _cam_x / 2 + _mesa_x;
+        _pos_y = _cam_y / 2 + _mesa_y + 100;
+    }
+    else if (_indice <= 16) {
+        if (_indice < 9) {
+            var _xx = _indice;
+            var _yy = _indice;
+
+            _pos_x = _cam_x / 2 - _xx * _dist_x + _mesa_x;
+            _pos_y = _cam_y / 2 + 100 - _yy * _dist_y + _mesa_y;
+        }
+        else {
+            var _xx = _indice - 16;
+            var _yy = _indice;
+
+            _pos_x = _cam_x / 2 + _xx * _dist_x + _mesa_x;
+            _pos_y = _cam_y / 2 + 100 - _yy * _dist_y + _mesa_y;
+        }
+    }
+    else if (_indice < 25) {
+        var _xx = _indice - 16;
+        var _yy = 32 - _indice;
+
+        _pos_x = _cam_x / 2 + _xx * _dist_x + _mesa_x;
+        _pos_y = _cam_y / 2 + 100 - _yy * _dist_y + _mesa_y;
+    }
+    else {
+        var _xx = _indice - 32;
+        var _yy = 32 - _indice;
+
+        _pos_x = _cam_x / 2 - _xx * _dist_x + _mesa_x;
+        _pos_y = _cam_y / 2 + 100 - _yy * _dist_y + _mesa_y;
+    }
+
+    var _block_offset = 0;
+    var _mapa = instance_find(obj_jogo, 0);
+
+    if (_mapa != noone) {
+        if (_indice < array_length(_mapa.block_offset)) {
+            _block_offset = _mapa.block_offset[_indice];
+        }
+    }
+
+    _pos_y -= _block_offset;
+    _pos_y += 10;
+
+    return {
+        x: _pos_x,
+        y: _pos_y
+    };
+};
+
+partida_rolar = function() {
+    if (!partida_e_meu_turno) return;
+    if (partida_popup_ativo) return;
+    if (partida_prisao_menu_ativo) return;
+    if (partida_jogador_preso) return;
+    if (partida_tem_rolagem) return;
+    if (partida_rolagem_solicitada) return;
+
+    if (
+        partida_contagem_rolagem == 0 &&
+        !partida_rolagem_extra_disponivel
+    ) return;
+
+    var _net = instance_find(obj_network_manager, 0);
+    if (_net == noone) return;
+    if (!_net.net_connected) return;
+
+    partida_rolagem_solicitada = true;
+    colyseus_send(_net.net_room, "roll_dice", {});
+};
+
+partida_encerrar_turno = function() {
+    if (!partida_e_meu_turno) return;
+    if (partida_popup_ativo) return;
+    if (partida_prisao_menu_ativo) return;
+    if (partida_jogador_preso) return;
+    if (!partida_tem_movimento) return;
+    if (partida_rolagem_extra_disponivel) return;
+
+    var _net = instance_find(obj_network_manager, 0);
+    if (_net == noone) return;
+    if (!_net.net_connected) return;
+
+    colyseus_send(_net.net_room, "end_turn", {});
+};"
+obj_partida step:"/// obj_partida - Step
+
+var _net = instance_find(obj_network_manager, 0);
+
+// --------------------------------------------------
+// VERIFICAR CONEXÃO
+// --------------------------------------------------
+
+if (_net == noone) exit;
+if (!_net.net_connected) exit;
+
+var _state = colyseus_room_get_state(_net.net_room);
+
+if (is_undefined(_state)) exit;
+
+// A decisao de compra so fica disponivel apos a chegada confirmada pelo servidor.
+var _compra_estado = colyseus_schema_get(_state, "propertyOffer");
+if (!is_string(_compra_estado)) _compra_estado = "";
+
+if (!variable_instance_exists(id, "partida_compra_cache") || partida_compra_cache != _compra_estado) {
+    partida_compra_cache = _compra_estado;
+    partida_compra_oferta = undefined;
+    partida_compra_proximo_clique = 0;
+
+    if (_compra_estado != "") {
+        var _oferta = json_parse(_compra_estado);
+        if (is_struct(_oferta) && _oferta.sessionId == _net.net_session_id) {
+            partida_compra_oferta = _oferta;
+        }
+    }
+}
+
+// --------------------------------------------------
+// INICIALIZAR CONTADOR DOS DADOS
+// --------------------------------------------------
+
+if (!variable_instance_exists(id, "partida_contador_chave")) {
+    partida_contador_chave = "";
+    partida_contador_ativo = false;
+    partida_contador_valor = 0;
+    partida_contador_resultado = 0;
+    partida_contador_ultimo_passo_ms = 0;
+}
+
+// --------------------------------------------------
+// LER ESTADO DO TURNO
+// --------------------------------------------------
+
+var _current_turn = colyseus_schema_get(_state, "currentTurn");
+var _has_rolled = colyseus_schema_get(_state, "hasRolled");
+var _has_moved = colyseus_schema_get(_state, "hasMoved");
+var _dice1 = colyseus_schema_get(_state, "dice1");
+var _dice2 = colyseus_schema_get(_state, "dice2");
+var _last_roll_by = colyseus_schema_get(_state, "lastRollBy");
+
+// --------------------------------------------------
+// LER ANÚNCIO DO PRIMEIRO JOGADOR
+// --------------------------------------------------
+
+var _show_first_player_message = colyseus_schema_get(
+    _state,
+    "showFirstPlayerMessage"
+);
+
+var _first_player_name = colyseus_schema_get(
+    _state,
+    "firstPlayerName"
+);
+
+var _first_player_session_id = colyseus_schema_get(
+    _state,
+    "firstPlayerSessionId"
+);
+
+partida_mostrar_primeiro_jogador = (
+    _show_first_player_message == true
+);
+
+if (partida_mostrar_primeiro_jogador) {
+    partida_primeiro_jogador_nome = _first_player_name;
+    partida_primeiro_jogador_session_id = _first_player_session_id;
+}
+else {
+    partida_primeiro_jogador_nome = "";
+    partida_primeiro_jogador_session_id = "";
+}
+
+// --------------------------------------------------
+// LER ANÚNCIO DA ROLAGEM EXTRA
+// --------------------------------------------------
+
+var _show_extra_roll_message = colyseus_schema_get(
+    _state,
+    "showExtraRollMessage"
+);
+
+var _extra_roll_player_name = colyseus_schema_get(
+    _state,
+    "extraRollPlayerName"
+);
+
+var _extra_roll_player_session_id = colyseus_schema_get(
+    _state,
+    "extraRollPlayerSessionId"
+);
+
+var _extra_roll_reason = colyseus_schema_get(
+    _state,
+    "extraRollReason"
+);
+
+partida_mostrar_rolagem_extra = (
+    _show_extra_roll_message == true
+);
+
+if (partida_mostrar_rolagem_extra) {
+    partida_rolagem_extra_nome = _extra_roll_player_name;
+    partida_rolagem_extra_session_id = _extra_roll_player_session_id;
+    partida_rolagem_extra_motivo = _extra_roll_reason;
+}
+else {
+    partida_rolagem_extra_nome = "";
+    partida_rolagem_extra_session_id = "";
+    partida_rolagem_extra_motivo = "";
+}
+
+
+// --------------------------------------------------
+// LER ANÚNCIO DA PRISÃO
+// --------------------------------------------------
+
+var _show_prison_message = colyseus_schema_get(
+    _state,
+    "showPrisonMessage"
+);
+
+var _prison_player_name = colyseus_schema_get(
+    _state,
+    "prisonPlayerName"
+);
+
+var _prison_player_session_id = colyseus_schema_get(
+    _state,
+    "prisonPlayerSessionId"
+);
+
+var _prison_message_reason = colyseus_schema_get(
+    _state,
+    "prisonMessageReason"
+);
+
+partida_mostrar_prisao = (_show_prison_message == true);
+
+if (partida_mostrar_prisao) {
+
+    partida_prisao_nome = _prison_player_name;
+    partida_prisao_session_id = _prison_player_session_id;
+
+    partida_prisao_motivo = _prison_message_reason;
+
+} else {
+
+    partida_prisao_nome = "";
+    partida_prisao_session_id = "";
+    partida_prisao_motivo = "";
+}
+
+
+// --------------------------------------------------
+// IDENTIFICAR PAUSA DOS POPUPS
+// --------------------------------------------------
+
+partida_movimento_anuncio_pendente = (
+    colyseus_schema_get(_state, "movementAnnouncementPending") == true
+);
+
+partida_popup_ativo = (
+    _compra_estado != "" ||
+    partida_mostrar_primeiro_jogador ||
+    partida_mostrar_rolagem_extra ||
+    partida_mostrar_prisao
+);
+
+if (
+    partida_popup_ativo_anterior &&
+    !partida_popup_ativo
+) {
+    partida_inicio_turno_ms = current_time;
+
+    partida_contador_ativo = false;
+    partida_contador_chave = "";
+
+    partida_dados_estavam_visiveis = false;
+}
+
+partida_popup_ativo_anterior = partida_popup_ativo;
+
+// --------------------------------------------------
+// LER ESTADO DE PRISÃO DO JOGADOR LOCAL
+// --------------------------------------------------
+
+var _local_player_state = colyseus_map_get(
+    _state,
+    "players",
+    _net.net_session_id
+);
+
+partida_jogador_preso = false;
+partida_tentativas_prisao = 0;
+partida_dividas_disponiveis = 0;
+
+if (!is_undefined(_local_player_state)) {
+
+    var _local_in_prison = colyseus_schema_get(
+        _local_player_state,
+        "inPrison"
+    );
+
+    var _local_prison_attempts = colyseus_schema_get(
+        _local_player_state,
+        "prisonAttempts"
+    );
+
+    var _local_debts_available = colyseus_schema_get(
+        _local_player_state,
+        "debtsAvailable"
+    );
+
+    partida_jogador_preso = (_local_in_prison == true);
+
+    if (!is_undefined(_local_prison_attempts)) {
+        partida_tentativas_prisao = _local_prison_attempts;
+    }
+
+    if (!is_undefined(_local_debts_available)) {
+        partida_dividas_disponiveis = _local_debts_available;
+    }
+}
+
+// Se deixou de estar preso, não é mais uma tentativa de fuga.
+if (!partida_jogador_preso) {
+    partida_prisao_tentativa_em_andamento = false;
+    partida_prisao_acao_solicitada = false;
+}
+
+
+    // --------------------------------------------------
+    // CALCULAR POSIÇÕES DOS BOTÕES DA PRISÃO
+    // --------------------------------------------------
+
+    var _gui_w = display_get_gui_width();
+    var _gui_h = display_get_gui_height();
+
+    var _prison_button_scale = 2.5;
+
+    var _prison_button_width =
+        sprite_get_width(spr_botao2) * _prison_button_scale;
+
+    var _prison_button_height =
+        sprite_get_height(spr_botao2) * _prison_button_scale;
+
+    var _prison_button_center_x = _gui_w / 2;
+    var _prison_button_center_y = _gui_h / 2 + 10;
+
+    // Usar exatamente o mesmo espaçamento do Draw GUI.
+    var _prison_button_spacing = 1.5;
+
+    partida_prisao_botoes = [
+        {
+            x: _prison_button_center_x,
+            y: _prison_button_center_y -
+               _prison_button_height * _prison_button_spacing,
+            texto: "tentar duplas"
+        },
+        {
+            x: _prison_button_center_x,
+            y: _prison_button_center_y,
+            texto: "Pagar 200k"
+        },
+        {
+            x: _prison_button_center_x,
+            y: _prison_button_center_y +
+               _prison_button_height * _prison_button_spacing,
+            texto: "cobrar divida"
+        }
+    ];
+
+
+// --------------------------------------------------
+// ATUALIZAR ANIMAÇÕES DE GANHO/PERDA DE DINHEIRO
+// --------------------------------------------------
+
+var _dinheiro_animacoes_ativas = [];
+
+for (
+    var _anim_index = 0;
+    _anim_index < array_length(partida_dinheiro_animacoes);
+    _anim_index++
+) {
+
+    var _anim_dinheiro = partida_dinheiro_animacoes[_anim_index];
+
+    if (partida_popup_ativo || partida_movimento_anuncio_pendente) {
+        _anim_dinheiro.start_ms = -1;
+    }
+    else if (_anim_dinheiro.start_ms < 0) {
+        _anim_dinheiro.start_ms = current_time;
+    }
+
+    if (
+        _anim_dinheiro.start_ms < 0 ||
+        current_time - _anim_dinheiro.start_ms < 2000
+    ) {
+        _dinheiro_animacoes_ativas[
+            array_length(_dinheiro_animacoes_ativas)
+        ] = _anim_dinheiro;
+    }
+}
+
+partida_dinheiro_animacoes = _dinheiro_animacoes_ativas;
+
+// --------------------------------------------------
+// LER RECOMPENSA DO JOGADOR LOCAL
+// --------------------------------------------------
+
+partida_rolagem_extra_disponivel = false;
+
+if (!is_undefined(_local_player_state)) {
+
+    var _local_extra_roll = colyseus_schema_get(
+        _local_player_state,
+        "extraRollAvailable"
+    );
+
+    partida_rolagem_extra_disponivel = (
+        _local_extra_roll == true
+    );
+}
+
+// --------------------------------------------------
+// DETECTAR MUDANÇA DE TURNO
+// --------------------------------------------------
+
+var _turn_changed = (_current_turn != partida_turno_anterior);
+
+var _previous_has_rolled = partida_tem_rolagem;
+
+if (_turn_changed) {
+
+    partida_turno_anterior = _current_turn;
+
+    partida_rolagem_solicitada = false;
+    partida_movimento_enviado = false;
+    partida_prisao_acao_solicitada = false;
+    partida_turno_estava_movendo = false;
+    partida_chegada_enviada = false;
+
+    // A tentativa anterior terminou ao mudar o turno.
+    partida_prisao_tentativa_em_andamento = false;
+
+    partida_dado1 = 0;
+    partida_dado2 = 0;
+
+    partida_inicio_turno_ms = current_time;
+    partida_contagem_rolagem = -1;
+
+    partida_contador_ativo = false;
+    partida_contador_chave = "";
+}
+
+partida_turno_atual = _current_turn;
+partida_e_meu_turno = (_current_turn == _net.net_session_id);
+
+// --------------------------------------------------
+// DETECTAR LIBERAÇÃO DA ROLAGEM EXTRA
+// --------------------------------------------------
+
+if (
+    !_turn_changed &&
+    _previous_has_rolled &&
+    !_has_rolled &&
+    _has_moved &&
+    partida_rolagem_extra_disponivel
+) {
+
+    partida_rolagem_solicitada = false;
+    partida_movimento_enviado = false;
+
+    partida_contador_ativo = false;
+    partida_contador_chave = "";
+
+    partida_dado1 = 0;
+    partida_dado2 = 0;
+}
+
+// --------------------------------------------------
+// ATUALIZAR ESTADO DOS DADOS
+// --------------------------------------------------
+
+partida_tem_rolagem = _has_rolled;
+partida_tem_movimento = _has_moved;
+
+partida_dado1 = _dice1;
+partida_dado2 = _dice2;
+
+
+// --------------------------------------------------
+// INICIAR CONTAGEM ANIMADA DO RESULTADO
+// PARA TODOS OS JOGADORES
+// --------------------------------------------------
+
+// A rolagem pertence ao servidor, não ao jogador
+// local. Por isso, não verificar aqui se o
+// cliente que está assistindo está preso.
+
+if (
+    partida_tem_rolagem &&
+    !is_undefined(_last_roll_by) &&
+    _last_roll_by != "" &&
+    partida_dado1 >= 1 &&
+    partida_dado1 <= 6 &&
+    partida_dado2 >= 1 &&
+    partida_dado2 <= 6
+) {
+
+    var _roll_key =
+        string(_current_turn) + "_" +
+        string(_last_roll_by) + "_" +
+        string(partida_dado1) + "_" +
+        string(partida_dado2);
+
+    if (_roll_key != partida_contador_chave) {
+
+        partida_contador_chave = _roll_key;
+
+        partida_contador_resultado =
+            partida_dado1 + partida_dado2;
+
+        partida_contador_valor =
+            (partida_contador_resultado mod 12) + 1;
+
+        partida_contador_ativo = true;
+
+        partida_contador_ultimo_passo_ms =
+            current_time;
+    }
+}
+
+
+// --------------------------------------------------
+// ATUALIZAR CONTAGEM ANIMADA
+// --------------------------------------------------
+
+if (partida_contador_ativo && !partida_popup_ativo) {
+
+    var _intervalo_contador = 50;
+
+    if (
+        current_time - partida_contador_ultimo_passo_ms >=
+        _intervalo_contador
+    ) {
+
+        partida_contador_ultimo_passo_ms = current_time;
+
+        partida_contador_valor++;
+
+        if (partida_contador_valor > 12) {
+            partida_contador_valor = 1;
+        }
+
+        if (
+            partida_contador_valor ==
+            partida_contador_resultado
+        ) {
+            partida_contador_ativo = false;
+        }
+    }
+}
+
+// --------------------------------------------------
+// CONTAGEM REGRESSIVA PARA ROLAR OS DADOS
+// --------------------------------------------------
+
+partida_contagem_rolagem = -1;
+
+if (
+    partida_e_meu_turno &&
+    !partida_jogador_preso &&
+    !partida_tem_rolagem &&
+    !partida_rolagem_extra_disponivel &&
+    !partida_popup_ativo &&
+    !partida_movimento_anuncio_pendente
+) {
+
+    var _tempo_decorrido = current_time - partida_inicio_turno_ms;
+
+    if (_tempo_decorrido >= 5000) {
+
+        var _tempo_restante = 15000 - _tempo_decorrido;
+
+        partida_contagem_rolagem = clamp(
+            ceil(_tempo_restante / 1000),
+            0,
+            10
+        );
+    }
+}
+
+// --------------------------------------------------
+// ATUALIZAR JOGADORES
+// --------------------------------------------------
+
+partida_jogadores = [];
+
+var _dinheiro_anterior_atual = [];
+
+var _total_jogadores = array_length(_net.net_players);
+
+for (var _player_index = 0; _player_index < _total_jogadores; _player_index++) {
+
+    var _id = _net.net_players[_player_index].session_id;
+    var _player_name = _net.net_players[_player_index].name;
+
+    var _player_state = colyseus_map_get(
+        _state,
+        "players",
+        _id
+    );
+
+    if (is_undefined(_player_state)) continue;
+
+    var _player_color = colyseus_schema_get(
+        _player_state,
+        "color"
+    );
+
+    if (is_undefined(_player_color)) {
+        _player_color = "";
+    }
+
+    var _player_money = colyseus_schema_get(
+        _player_state,
+        "money"
+    );
+
+    if (is_undefined(_player_money)) {
+        _player_money = 0;
+    }
+
+    // --------------------------------------------------
+    // DETECTAR ALTERAÇÃO NO DINHEIRO DO JOGADOR
+    // --------------------------------------------------
+
+    var _dinheiro_anterior_index = -1;
+
+    for (
+        var _dinheiro_index = 0;
+        _dinheiro_index < array_length(partida_dinheiro_anterior);
+        _dinheiro_index++
+    ) {
+
+        if (
+            partida_dinheiro_anterior[_dinheiro_index].session_id == _id
+        ) {
+            _dinheiro_anterior_index = _dinheiro_index;
+            break;
+        }
+    }
+
+    if (_dinheiro_anterior_index != -1) {
+
+        var _dinheiro_anterior_valor =
+            partida_dinheiro_anterior[_dinheiro_anterior_index].money;
+
+        if (_player_money != _dinheiro_anterior_valor) {
+
+            var _diferenca_dinheiro =
+                _player_money - _dinheiro_anterior_valor;
+
+            var _valor_alteracao = abs(_diferenca_dinheiro);
+
+            var _animacao_encontrada = -1;
+
+            for (
+                var _anim_index = 0;
+                _anim_index < array_length(partida_dinheiro_animacoes);
+                _anim_index++
+            ) {
+
+                if (
+                    partida_dinheiro_animacoes[_anim_index].session_id == _id
+                ) {
+                    _animacao_encontrada = _anim_index;
+                    break;
+                }
+            }
+
+            var _inicio_animacao_dinheiro = current_time;
+
+            if (partida_popup_ativo || partida_movimento_anuncio_pendente) {
+                _inicio_animacao_dinheiro = -1;
+            }
+
+            var _nova_animacao_dinheiro = {
+                session_id: _id,
+                amount: _valor_alteracao,
+                negative: (_diferenca_dinheiro < 0),
+                start_ms: _inicio_animacao_dinheiro
+            };
+
+            if (_animacao_encontrada != -1) {
+                partida_dinheiro_animacoes[_animacao_encontrada] =
+                    _nova_animacao_dinheiro;
+            }
+            else {
+                partida_dinheiro_animacoes[
+                    array_length(partida_dinheiro_animacoes)
+                ] = _nova_animacao_dinheiro;
+            }
+        }
+    }
+
+    _dinheiro_anterior_atual[
+        array_length(_dinheiro_anterior_atual)
+    ] = {
+        session_id: _id,
+        money: _player_money
+    };
+
+    var _server_position = colyseus_schema_get(
+        _player_state,
+        "position"
+    );
+
+    if (is_undefined(_server_position)) continue;
+
+    _server_position = clamp(_server_position, 0, 31);
+
+    var _visual_index = partida_buscar_visual(_id);
+
+    if (_visual_index == -1) {
+
+        var _initial_pos = partida_centro_casa(_server_position);
+
+        var _new_visual = {
+            session_id: _id,
+            server_position: _server_position,
+            x: _initial_pos.x,
+            y: _initial_pos.y,
+            path: [],
+            path_index: 0,
+            moving: false
+        };
+
+        partida_visuais[array_length(partida_visuais)] = _new_visual;
+
+        _visual_index = array_length(partida_visuais) - 1;
+
+        show_debug_message(
+            "JOGADOR VISUAL CRIADO: " +
+            string(_player_name) +
+            " | POSIÇÃO: " +
+            string(_server_position)
+        );
+    }
+
+    var _visual = partida_visuais[_visual_index];
+
+
+	// --------------------------------------------------
+	// DETECTAR MUDANÇA DE CASA
+	// --------------------------------------------------
+
+	if (_server_position != _visual.server_position) {
+
+	    var _old_position = _visual.server_position;
+
+	    // --------------------------------------------------
+	    // IDENTIFICAR MOVIMENTO ESPECIAL PARA A PRISÃO
+	    // --------------------------------------------------
+
+	    var _movimento_para_tras = (
+	        colyseus_schema_get(
+	            _player_state,
+	            "prisonReturnBackward"
+	        ) == true
+	    );
+
+	    var _steps = 0;
+	    var _direcao_passos = 1;
+
+	    if (_movimento_para_tras) {
+
+	        // Retroceder pelo tabuleiro.
+	        _steps = (_old_position - _server_position + 32) mod 32;
+	        _direcao_passos = -1;
+
+	    } else {
+
+	        // Movimento normal, sempre para frente.
+	        _steps = (_server_position - _old_position + 32) mod 32;
+	        _direcao_passos = 1;
+	    }
+
+	    _visual.path = [];
+	    _visual.path_index = 0;
+
+	    // --------------------------------------------------
+	    // CRIAR CAMINHO CASA POR CASA
+	    // --------------------------------------------------
+
+	    for (
+	        var _path_step = 1;
+	        _path_step <= _steps;
+	        _path_step++
+	    ) {
+
+	        var _next_position = (
+	            _old_position +
+	            (_path_step * _direcao_passos) +
+	            32
+	        ) mod 32;
+
+	        _visual.path[
+	            array_length(_visual.path)
+	        ] = _next_position;
+	    }
+
+	    _visual.server_position = _server_position;
+
+	    _visual.moving = (
+	        array_length(_visual.path) > 0
+	    );
+
+	    show_debug_message(
+	        "MOVIMENTO DO JOGADOR: " +
+	        string(_old_position) +
+	        " -> " +
+	        string(_server_position) +
+	        " | DIRECAO: " +
+	        string(_direcao_passos)
+	    );
+	}
+
+
+    // --------------------------------------------------
+    // MOVIMENTAR ATÉ O CENTRO DE CADA CASA
+    // --------------------------------------------------
+
+    if (_visual.moving && !partida_popup_ativo) {
+
+        var _target_position = _visual.path[_visual.path_index];
+        var _target = partida_centro_casa(_target_position);
+
+        var _distancia = point_distance(
+            _visual.x,
+            _visual.y,
+            _target.x,
+            _target.y
+        );
+
+        if (_distancia <= 2) {
+
+            _visual.x = _target.x;
+            _visual.y = _target.y;
+
+            _visual.path_index++;
+
+            if (_visual.path_index >= array_length(_visual.path)) {
+
+                _visual.moving = false;
+                _visual.path = [];
+                _visual.path_index = 0;
+            }
+        }
+        else {
+
+            var _passo = min(
+                _distancia,
+                max(1, _distancia * partida_velocidade)
+            );
+
+            var _direcao = point_direction(
+                _visual.x,
+                _visual.y,
+                _target.x,
+                _target.y
+            );
+
+            _visual.x += lengthdir_x(_passo, _direcao);
+            _visual.y += lengthdir_y(_passo, _direcao);
+        }
+    }
+
+    // --------------------------------------------------
+    // SINCRONIZAR JOGADOR PARADO COM A CASA
+    // --------------------------------------------------
+
+    if (!_visual.moving) {
+
+        var _current_target = partida_centro_casa(_server_position);
+
+        _visual.x = _current_target.x;
+        _visual.y = _current_target.y;
+    }
+
+    // --------------------------------------------------
+    // REGISTRAR JOGADOR
+    // --------------------------------------------------
+
+    var _selected_character = colyseus_schema_get(
+        _player_state,
+        "character"
+    );
+
+    if (is_undefined(_selected_character)) {
+        _selected_character = 0;
+    }
+
+    _selected_character = clamp(
+        _selected_character,
+        0,
+        array_length(sprites_personagens) - 1
+    );
+
+    partida_jogadores[array_length(partida_jogadores)] = {
+        session_id: _id,
+        name: _player_name,
+        color: _player_color,
+        money: _player_money,
+        position: _server_position,
+
+        sprite: sprites_personagens[_selected_character],
+        icon: sprites_icones_personagens[_selected_character],
+
+        x: _visual.x,
+        y: _visual.y,
+        moving: _visual.moving
+    };
+}
+
+// --------------------------------------------------
+// CONFIRMAR CHEGADA DO JOGADOR ATUAL EM TODOS OS CLIENTES
+// --------------------------------------------------
+
+var _jogador_do_turno_movendo = false;
+
+for (
+    var _chegada_index = 0;
+    _chegada_index < array_length(partida_jogadores);
+    _chegada_index++
+) {
+    if (
+        partida_jogadores[_chegada_index].session_id == _current_turn
+    ) {
+        _jogador_do_turno_movendo =
+            partida_jogadores[_chegada_index].moving;
+        break;
+    }
+}
+
+if (_jogador_do_turno_movendo) {
+    partida_turno_estava_movendo = true;
+    partida_chegada_enviada = false;
+}
+else if (
+    partida_turno_estava_movendo &&
+    !partida_chegada_enviada
+) {
+    colyseus_send(
+        _net.net_room,
+        "movement_arrived",
+        {}
+    );
+
+    partida_chegada_enviada = true;
+    partida_turno_estava_movendo = false;
+}
+
+partida_dinheiro_anterior = _dinheiro_anterior_atual;
+
+// --------------------------------------------------
+// ENVIAR MOVIMENTAÇÃO AO SERVIDOR
+// --------------------------------------------------
+
+if (
+    !partida_popup_ativo &&
+    !partida_movimento_anuncio_pendente &&
+    !partida_prisao_menu_ativo &&
+    !partida_jogador_preso &&
+    partida_e_meu_turno &&
+    partida_tem_rolagem &&
+    _last_roll_by == _net.net_session_id &&
+    !partida_movimento_enviado
+) {
+
+    partida_movimento_enviado = true;
+
+    colyseus_send(
+        _net.net_room,
+        "move",
+        {}
+    );
+}
+
+// --------------------------------------------------
+// IDENTIFICAR MOVIMENTAÇÃO DO JOGADOR LOCAL
+// --------------------------------------------------
+
+var _local_moving = false;
+
+for (var _local_index = 0; _local_index < array_length(partida_jogadores); _local_index++) {
+
+    if (partida_jogadores[_local_index].session_id == _net.net_session_id) {
+
+        _local_moving = partida_jogadores[_local_index].moving;
+        break;
+    }
+}
+
+// --------------------------------------------------
+// CONTROLAR MENU DA PRISÃO
+// --------------------------------------------------
+
+partida_prisao_menu_ativo = (
+    partida_jogador_preso &&
+    partida_e_meu_turno &&
+    !partida_popup_ativo &&
+    !partida_movimento_anuncio_pendente &&
+    !_local_moving &&
+    !partida_prisao_tentativa_em_andamento
+);
+
+// --------------------------------------------------
+// CONTROLAR BOTÃO INFERIOR
+// --------------------------------------------------
+
+partida_botao_ativo = false;
+partida_botao_texto = "";
+
+if (partida_popup_ativo || partida_movimento_anuncio_pendente || partida_prisao_menu_ativo) {
+
+    partida_botao_texto = "";
+
+}
+else if (partida_e_meu_turno) {
+
+    if (partida_jogador_preso) {
+
+        partida_botao_texto = "";
+
+    }
+    else if (!partida_tem_rolagem) {
+
+        if (partida_rolagem_solicitada) {
+            partida_botao_texto = "ROLANDO DADOS...";
+        }
+        else if (partida_rolagem_extra_disponivel) {
+            partida_botao_texto = "ROLE NOVAMENTE!";
+        }
+        else if (partida_contagem_rolagem == 0) {
+            partida_botao_texto = "TEMPO ESGOTADO";
+        }
+        else {
+            partida_botao_texto = "AGUARDE...";
+        }
+
+    }
+    else if (partida_tem_movimento) {
+
+        if (_local_moving) {
+            partida_botao_texto = "MOVENDO...";
+        }
+        else {
+            partida_botao_texto = "ENCERRAR TURNO";
+            partida_botao_ativo = !partida_rolagem_extra_disponivel;
+        }
+
+    }
+    else {
+        partida_botao_texto = "AGUARDE...";
+    }
+
+}
+else {
+    partida_botao_texto = "AGUARDE SEU TURNO";
+}
+
+// --------------------------------------------------
+// ÁREA ÚNICA DOS DOIS DADOS
+// --------------------------------------------------
+
+var _mouse_x = device_mouse_x_to_gui(0);
+var _mouse_y = device_mouse_y_to_gui(0);
+
+// Coordenadas usadas pelo Step e pelo popup do Draw GUI.
+if (!is_undefined(partida_compra_oferta)) {
+    var _oferta_compra = partida_compra_oferta;
+
+    partida_compra_segundos = colyseus_schema_get(_state, "propertyOfferSeconds");
+    if (is_undefined(partida_compra_segundos)) {
+        partida_compra_segundos = 0;
+    }
+
+    var _quantidade_compra = array_length(_oferta_compra.options);
+    var _compra_escala = min(1, _gui_w / 800, _gui_h / 460);
+    var _compra_w = 760 * _compra_escala;
+    var _compra_h = 410 * _compra_escala;
+    var _compra_x = (_gui_w - _compra_w) * 0.5;
+    var _compra_y = (_gui_h - _compra_h) * 0.5;
+
+    partida_compra_layout = {
+        x: _compra_x,
+        y: _compra_y,
+        w: _compra_w,
+        h: _compra_h,
+        escala: _compra_escala,
+        largura_card: 154 * _compra_escala,
+        altura_card: 200 * _compra_escala,
+        passo: 173 * _compra_escala,
+        linha_y: _compra_y + 103 * _compra_escala,
+        inicio_x: (_gui_w - (154 + (_quantidade_compra - 1) * 173) * _compra_escala) * 0.5,
+        recusar_x: _gui_w * 0.5 - 106 * _compra_escala,
+        recusar_y: _compra_y + 331 * _compra_escala,
+        recusar_w: 212 * _compra_escala,
+        recusar_h: 50 * _compra_escala
+    };
+
+    partida_compra_saldo = is_undefined(_local_player_state)
+        ? 0 : colyseus_schema_get(_local_player_state, "money");
+
+    if (
+        mouse_check_button_pressed(mb_left) &&
+        current_time >= partida_compra_proximo_clique
+    ) {
+        var _layout_compra = partida_compra_layout;
+        var _nivel_compra = -1;
+
+        // A opção de recusar existe apenas na oferta de melhoria.
+        if (
+            _oferta_compra.upgrade &&
+            point_in_rectangle(
+                _mouse_x,
+                _mouse_y,
+                _layout_compra.recusar_x,
+                _layout_compra.recusar_y,
+                _layout_compra.recusar_x + _layout_compra.recusar_w,
+                _layout_compra.recusar_y + _layout_compra.recusar_h
+            )
+        ) {
+            _nivel_compra = 0;
+        } else {
+            for (var _i_compra = 0; _i_compra < _quantidade_compra; _i_compra++) {
+                var _opcao_compra = _oferta_compra.options[_i_compra];
+                var _card_x = _layout_compra.inicio_x + _i_compra * _layout_compra.passo;
+
+                if (
+                    _opcao_compra.unlocked &&
+                    partida_compra_saldo >= _opcao_compra.price &&
+                    point_in_rectangle(
+                        _mouse_x,
+                        _mouse_y,
+                        _card_x,
+                        _layout_compra.linha_y,
+                        _card_x + _layout_compra.largura_card,
+                        _layout_compra.linha_y + _layout_compra.altura_card
+                    )
+                ) {
+                    _nivel_compra = _opcao_compra.level;
+                    break;
+                }
+            }
+        }
+
+        if (_nivel_compra >= 0) {
+            partida_compra_proximo_clique = current_time + 500;
+
+            colyseus_send(_net.net_room, "property_decision", {
+                offerId: _oferta_compra.id,
+                level: _nivel_compra
+            });
+        }
+    }
+}
+
+var _dado_largura = sprite_get_width(spr_dado1) * partida_escala_dados;
+var _dado_altura = sprite_get_height(spr_dado1) * partida_escala_dados;
+
+var _grupo_largura =
+    (_dado_largura * 2) +
+    partida_espacamento_dados;
+
+var _dados_x = (_gui_w - _grupo_largura) / 2;
+var _dados_y = (_gui_h - _dado_altura) / 2;
+
+partida_dados_visiveis = (
+    !partida_popup_ativo &&
+    !partida_movimento_anuncio_pendente &&
+    !partida_prisao_menu_ativo &&
+    !partida_jogador_preso &&
+    partida_e_meu_turno &&
+    !partida_tem_rolagem &&
+    !partida_rolagem_solicitada &&
+    !_local_moving &&
+    (
+        partida_contagem_rolagem != 0 ||
+        partida_rolagem_extra_disponivel
+    )
+);
+
+// --------------------------------------------------
+// DETECTAR QUANDO OS DADOS APARECEM
+// --------------------------------------------------
+
+if (
+    partida_dados_visiveis &&
+    !partida_dados_estavam_visiveis
+) {
+    partida_dados_animacao_inicio_ms = current_time;
+    partida_dados_indice_animacao = 0;
+    partida_dados_angulo = -20;
+}
+
+// --------------------------------------------------
+// VERIFICAR HOVER DA ÁREA ÚNICA
+// --------------------------------------------------
+
+partida_dados_hover = false;
+
+if (partida_dados_visiveis) {
+    partida_dados_hover = point_in_rectangle(
+        _mouse_x,
+        _mouse_y,
+        _dados_x,
+        _dados_y,
+        _dados_x + _grupo_largura,
+        _dados_y + _dado_altura
+    );
+}
+
+// --------------------------------------------------
+// ANIMAÇÃO DOS FRAMES DOS DADOS
+// --------------------------------------------------
+
+if (partida_dados_visiveis) {
+    var _tempo_animacao_dados =
+        current_time - partida_dados_animacao_inicio_ms;
+
+    var _fase_animacao_dados =
+        floor(_tempo_animacao_dados / 1000) mod 2;
+
+    if (partida_dados_hover) {
+        partida_dados_indice_animacao = 2 + _fase_animacao_dados;
+    }
+    else {
+        partida_dados_indice_animacao = _fase_animacao_dados;
+    }
+
+    partida_dados_angulo = lerp(
+        partida_dados_angulo,
+        0,
+        0.12
+    );
+
+    if (abs(partida_dados_angulo) < 0.05) {
+        partida_dados_angulo = 0;
+    }
+}
+
+partida_dados_estavam_visiveis = partida_dados_visiveis;
+
+// --------------------------------------------------
+// CLIQUES NA INTERFACE
+// --------------------------------------------------
+
+var _button_x1 = _gui_w / 2 - 150;
+var _button_y1 = _gui_h - 115;
+var _button_x2 = _gui_w / 2 + 150;
+var _button_y2 = _gui_h - 45;
+
+if (mouse_check_button_pressed(mb_left)) {
+
+    // --------------------------------------------------
+    // BOTÕES DA PRISÃO
+    // --------------------------------------------------
+
+    if (
+        partida_prisao_menu_ativo &&
+        !partida_prisao_acao_solicitada &&
+        !partida_popup_ativo
+    ) {
+
+        for (
+            var _prison_button_index = 0;
+            _prison_button_index < array_length(partida_prisao_botoes);
+            _prison_button_index++
+        ) {
+
+            var _prison_button = partida_prisao_botoes[_prison_button_index];
+
+            var _prison_button_x1 =
+                _prison_button.x - _prison_button_width / 2;
+
+            var _prison_button_y1 =
+                _prison_button.y - _prison_button_height / 2;
+
+            var _prison_button_x2 =
+                _prison_button.x + _prison_button_width / 2;
+
+            var _prison_button_y2 =
+                _prison_button.y + _prison_button_height / 2;
+
+            if (
+                point_in_rectangle(
+                    _mouse_x,
+                    _mouse_y,
+                    _prison_button_x1,
+                    _prison_button_y1,
+                    _prison_button_x2,
+                    _prison_button_y2
+                )
+            ) {
+
+                if (_prison_button_index == 0) {
+
+                    // Esconder o menu imediatamente.
+                    partida_prisao_menu_ativo = false;
+
+                    // Marcar esta rolagem como tentativa de fuga.
+                    partida_prisao_tentativa_em_andamento = true;
+
+                    // Limpar o resultado anterior.
+                    partida_dado1 = 0;
+                    partida_dado2 = 0;
+                    partida_tem_rolagem = false;
+
+                    partida_contador_ativo = false;
+                    partida_contador_chave = "";
+
+                    partida_dados_estavam_visiveis = false;
+
+                    colyseus_send(
+                        _net.net_room,
+                        "prison_try_doubles",
+                        {}
+                    );
+
+                    partida_prisao_acao_solicitada = true;
+                }
+                else if (_prison_button_index == 1) {
+
+                    colyseus_send(
+                        _net.net_room,
+                        "prison_pay",
+                        {}
+                    );
+
+                    partida_prisao_acao_solicitada = true;
+                }
+                else if (_prison_button_index == 2) {
+
+                    if (partida_dividas_disponiveis > 0) {
+
+                        colyseus_send(
+                            _net.net_room,
+                            "prison_use_debt",
+                            {}
+                        );
+
+                        partida_prisao_acao_solicitada = true;
+                    }
+                }
+
+                break;
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // DADOS E BOTÃO NORMAL
+    // --------------------------------------------------
+
+    else if (
+        !partida_popup_ativo &&
+        !partida_movimento_anuncio_pendente &&
+        !partida_prisao_menu_ativo
+    ) {
+
+        if (partida_dados_visiveis && partida_dados_hover) {
+            partida_rolar();
+        }
+
+        else if (
+            partida_botao_ativo &&
+            point_in_rectangle(
+                _mouse_x,
+                _mouse_y,
+                _button_x1,
+                _button_y1,
+                _button_x2,
+                _button_y2
+            )
+        ) {
+            partida_encerrar_turno();
+        }
+    }
+}
+"
+obj_partida draw:"/// obj_partida - Draw
+
+// Mesmo centro e fator usados no Draw do obj_jogo.
+var _camera = view_camera[0];
+var _zoom = 1.00;
+var _centro_x = camera_get_view_width(_camera) * 0.5;
+// Compensa o deslocamento horizontal das coordenadas calculadas no Step.
+var _ajuste_x_tabuleiro = 45;
+var _ajuste_y_tabuleiro = 170 - 140;
+var _centro_y = camera_get_view_height(_camera) * 0.5 + 240 + _ajuste_y_tabuleiro - 8 * (37 * (1.60 / 1.75));
+
+var _paleta_jogador = {
+    red: make_color_rgb(165, 48, 48),
+    blue: make_color_rgb(79, 143, 186),
+    green: make_color_rgb(117, 167, 67),
+    yellow: make_color_rgb(232, 193, 112)
+};
+
+var _sprites_color = [spr_player1_color, spr_player2_color, spr_player3_color, spr_player4_color];
+var _periodo = 8;
+var _fase = floor(current_time * 6 / 1000) mod _periodo;
+var _quadro = min(_fase, _periodo - _fase);
+
+var _total = array_length(partida_jogadores);
+var _ordem = array_create(_total, 0);
+var _profundidade = array_create(_total, 0);
+
+// --------------------------------------------------
+// CALCULAR PROFUNDIDADE REAL DE CADA JOGADOR
+// --------------------------------------------------
+
+for (var _i = 0; _i < _total; _i++) {
+
+    _ordem[_i] = _i;
+
+    var _player = partida_jogadores[_i];
+
+    var _count = 0;
+    var _order = 0;
+
+    for (var _j = 0; _j < _total; _j++) {
+
+        if (partida_jogadores[_j].position == _player.position) {
+
+            if (partida_jogadores[_j].session_id == _player.session_id) {
+                _order = _count;
+            }
+
+            _count++;
+        }
+    }
+
+    var _offset_y = 0;
+
+    if (_count > 1) {
+
+        var _radius = 12 + _count * 2;
+        var _angle = -90 + _order * (360 / _count);
+
+        _offset_y = lengthdir_y(_radius, _angle);
+    }
+
+    // Usar a posição Y final dos pés do personagem.
+    _profundidade[_i] = _player.y + _offset_y;
+}
+
+// --------------------------------------------------
+// ORDENAR PELA PROFUNDIDADE
+// --------------------------------------------------
+
+for (var _i = 0; _i < _total - 1; _i++) {
+
+    for (var _j = 0; _j < _total - 1 - _i; _j++) {
+
+        var _a = _ordem[_j];
+        var _b = _ordem[_j + 1];
+
+        if (_profundidade[_a] > _profundidade[_b]) {
+
+            _ordem[_j] = _b;
+            _ordem[_j + 1] = _a;
+        }
+    }
+}
+
+// --------------------------------------------------
+// DESENHAR JOGADORES NA ORDEM CORRETA
+// --------------------------------------------------
+
+for (var _i = 0; _i < _total; _i++) {
+
+    var _player = partida_jogadores[_ordem[_i]];
+
+    // Quantidade de jogadores na mesma casa.
+    var _count = 0;
+    var _order = 0;
+
+    for (var _j = 0; _j < _total; _j++) {
+
+        if (partida_jogadores[_j].position == _player.position) {
+
+            if (partida_jogadores[_j].session_id == _player.session_id) {
+                _order = _count;
+            }
+
+            _count++;
+        }
+    }
+
+    // Distribuir jogadores ao redor do centro.
+    var _offset_x = 0;
+    var _offset_y = 0;
+
+    if (_count > 1) {
+
+        var _radius = 12 + _count * 2;
+        var _angle = -90 + _order * (360 / _count);
+
+        _offset_x = lengthdir_x(_radius, _angle);
+        _offset_y = lengthdir_y(_radius, _angle);
+    }
+
+    var _sprite = _player.sprite;
+    var _scale = partida_escala_personagem;
+
+    var _draw_x = lerp(_centro_x, _player.x + _offset_x + _ajuste_x_tabuleiro, _zoom) -
+        (sprite_get_width(_sprite) * 0.5 -
+        sprite_get_xoffset(_sprite)) * _scale;
+
+    var _draw_y = lerp(_centro_y, _player.y + _offset_y + _ajuste_y_tabuleiro, _zoom) -
+        (sprite_get_height(_sprite) -
+        sprite_get_yoffset(_sprite)) * _scale;
+
+    draw_sprite_ext(
+        _sprite,
+        _quadro,
+        _draw_x,
+        _draw_y,
+        _scale,
+        _scale,
+        0,
+        c_white,
+        1
+    );
+
+    var _personagem = array_get_index(sprites_personagens, _sprite);
+    if (_personagem >= 0) {
+        var _camada_color = _sprites_color[_personagem];
+        var _tom = _paleta_jogador[$ _player.color];
+        if (is_undefined(_tom)) _tom = _paleta_jogador.red;
+
+        var _color_x = _draw_x + (sprite_get_xoffset(_camada_color) - sprite_get_xoffset(_sprite)) * _scale;
+        var _color_y = _draw_y + (sprite_get_yoffset(_camada_color) - sprite_get_yoffset(_sprite)) * _scale;
+
+        shader_set(sh_customizacao_cor);
+        draw_sprite_ext(_camada_color, _quadro, _color_x, _color_y, _scale, _scale, 0, _tom, 1);
+        shader_reset();
+    }
+}
+"
+obj_partida draw gui:"/// obj_partida - Draw GUI
+
+var _paleta_jogador = {
+    red: make_color_rgb(165, 48, 48),
+    blue: make_color_rgb(79, 143, 186),
+    green: make_color_rgb(117, 167, 67),
+    yellow: make_color_rgb(232, 193, 112)
+};
+
+var _periodo = 4;
+var _fase = floor(current_time * 2 / 1000) mod _periodo;
+var _quadro = min(_fase, _periodo - _fase);
+
+// HUD e popups usam as mesmas camadas e o mesmo quadro do retrato.
+var _desenhar_retrato = function(_icone, _quadro_icone, _x, _y, _sx, _sy, _tom) {
+    draw_sprite_ext(_icone, _quadro_icone, _x, _y, _sx, _sy, 0, c_white, 1);
+
+    var _personagem = array_get_index(sprites_icones_personagens, _icone);
+    if (_personagem < 0 || is_undefined(_tom)) return;
+
+    var _camadas = [spr_icon_player1_color, spr_icon_player2_color, spr_icon_player3_color, spr_icon_player4_color];
+    var _camada = _camadas[_personagem];
+    var _color_x = _x + (sprite_get_xoffset(_camada) - sprite_get_xoffset(_icone)) * _sx;
+    var _color_y = _y + (sprite_get_yoffset(_camada) - sprite_get_yoffset(_icone)) * _sy;
+
+    shader_set(sh_customizacao_cor);
+    draw_sprite_ext(_camada, _quadro_icone, _color_x, _color_y, _sx, _sy, 0, _tom, 1);
+    shader_reset();
+};
+
+var _gui_w = display_get_gui_width();
+var _gui_h = display_get_gui_height();
+
+// --------------------------------------------------
+// IDENTIFICAR JOGADOR LOCAL
+// --------------------------------------------------
+
+var _net = instance_find(obj_network_manager, 0);
+var _meu_session_id = "";
+
+if (_net != noone) {
+    _meu_session_id = _net.net_session_id;
+}
+
+// --------------------------------------------------
+// INICIALIZAR ANIMAÇÕES
+// --------------------------------------------------
+
+if (!variable_instance_exists(id, "partida_icone_multiplicadores")) {
+    partida_icone_multiplicadores = [1, 1, 1, 1];
+}
+
+if (!variable_instance_exists(id, "partida_barra_back_desloc_x")) {
+    partida_barra_back_desloc_x = [0, 0];
+    partida_barra_back_desloc_y = [0, 0];
+}
+
+// --------------------------------------------------
+// HUD DOS JOGADORES
+// --------------------------------------------------
+
+var _barra_escala = 3.5;
+
+var _barra_largura = sprite_get_width(spr_barra) * _barra_escala;
+var _barra_altura = sprite_get_height(spr_barra) * _barra_escala;
+
+for (var _barra_index = 0; _barra_index < 4; _barra_index++) {
+
+    var _barra_cor = "";
+    var _barra_x = 0;
+    var _barra_y = 0;
+
+    switch (_barra_index) {
+
+        case 0:
+            _barra_cor = "red";
+            _barra_x = 0;
+            _barra_y = -135;
+        break;
+
+        case 1:
+            _barra_cor = "green";
+            _barra_x = _gui_w - _barra_largura;
+            _barra_y = -135;
+        break;
+
+        case 2:
+            _barra_cor = "yellow";
+            _barra_x = 0;
+            _barra_y = _gui_h - _barra_altura + 137;
+        break;
+
+        case 3:
+            _barra_cor = "blue";
+            _barra_x = _gui_w - _barra_largura;
+            _barra_y = _gui_h - _barra_altura + 137;
+        break;
+    }
+
+    var _nome_jogador = "";
+    var _dinheiro_jogador = 0;
+    var _icone_jogador = -1;
+    var _session_id_jogador = "";
+
+    for (var _player_index = 0; _player_index < array_length(partida_jogadores); _player_index++) {
+
+        if (partida_jogadores[_player_index].color == _barra_cor) {
+
+            _nome_jogador = partida_jogadores[_player_index].name;
+            _dinheiro_jogador = partida_jogadores[_player_index].money;
+            _icone_jogador = partida_jogadores[_player_index].icon;
+            _session_id_jogador = partida_jogadores[_player_index].session_id;
+
+            break;
+        }
+    }
+
+    if (_nome_jogador == "") continue;
+
+    var _icone_e_turno = (
+        _session_id_jogador == partida_turno_atual &&
+        partida_turno_atual != ""
+    );
+
+    var _icone_largura = sprite_get_width(_icone_jogador);
+    var _icone_altura = sprite_get_height(_icone_jogador);
+
+    var _icone_escala = min(
+        1,
+        (_barra_altura * 0.6) / _icone_altura
+    ) * 2.5;
+
+    var _icone_multiplicador_alvo = 1;
+
+    if (_icone_e_turno) {
+        _icone_multiplicador_alvo = 1.2;
+    }
+
+    var _icone_multiplicador_atual =
+        partida_icone_multiplicadores[_barra_index];
+
+    _icone_multiplicador_atual = lerp(
+        _icone_multiplicador_atual,
+        _icone_multiplicador_alvo,
+        0.1
+    );
+
+    if (abs(_icone_multiplicador_atual - _icone_multiplicador_alvo) < 0.001) {
+        _icone_multiplicador_atual = _icone_multiplicador_alvo;
+    }
+
+    partida_icone_multiplicadores[_barra_index] =
+        _icone_multiplicador_atual;
+
+    var _icone_escala_final =
+        _icone_escala * _icone_multiplicador_atual;
+
+    var _icone_largura_final =
+        _icone_largura * _icone_escala_final;
+
+    var _icone_altura_final =
+        _icone_altura * _icone_escala_final;
+
+    var _icone_escala_x = _icone_escala_final;
+
+    if (_barra_index == 1 || _barra_index == 3) {
+        _icone_escala_x = -_icone_escala_final;
+    }
+
+    var _icone_margem = 12;
+
+    var _icone_x;
+    var _icone_y;
+
+    switch (_barra_index) {
+
+        case 0:
+            _icone_x = _barra_x - 200 + _barra_largura * 0.55;
+            _icone_y = _barra_y + 100;
+        break;
+
+        case 1:
+            _icone_x = _barra_x + 200 + _barra_largura * 0.45;
+            _icone_y = _barra_y + 100;
+        break;
+
+        case 2:
+            _icone_x = _barra_x - 200 + _barra_largura * 0.55;
+            _icone_y = _barra_y + _barra_altura - _icone_altura_final - 134;
+        break;
+
+        case 3:
+            _icone_x = _barra_x + 200 + _barra_largura * 0.45;
+            _icone_y = _barra_y + _barra_altura - _icone_altura_final - 134;
+        break;
+    }
+
+    // --------------------------------------------------
+    // ANIMAÇÃO DO SPR_BARRA_BACK
+    // SOMENTE JOGADORES VERMELHO E VERDE
+    // --------------------------------------------------
+
+    if (_barra_index == 0 || _barra_index == 1) {
+
+        var _back_index = _barra_index;
+
+        var _back_alvo_x = 0;
+        var _back_alvo_y = 0;
+
+        var _back_recuo_x = _barra_largura * 0.2;
+        var _back_recuo_y = _barra_altura * 0.2;
+
+        if (_icone_e_turno) {
+
+            var _icone_esquerda = _icone_x;
+
+            if (_barra_index == 1) {
+                _icone_esquerda -= _icone_largura_final;
+            }
+
+            var _back_distancia_x = abs(_icone_esquerda - _barra_x);
+
+            if (_barra_index == 0) {
+                _back_alvo_x = _back_distancia_x * 0.002;
+            }
+            else {
+                _back_alvo_x = -_back_distancia_x * 0.002;
+            }
+
+            _back_alvo_y = (_icone_y - _barra_y) * 0.01;
+        }
+        else {
+
+            if (_barra_index == 0) {
+                _back_alvo_x = -_back_recuo_x;
+            }
+            else {
+                _back_alvo_x = _back_recuo_x;
+            }
+
+            _back_alvo_y = -_back_recuo_y;
+        }
+
+        partida_barra_back_desloc_x[_back_index] = lerp(
+            partida_barra_back_desloc_x[_back_index],
+            _back_alvo_x,
+            0.2
+        );
+
+        partida_barra_back_desloc_y[_back_index] = lerp(
+            partida_barra_back_desloc_y[_back_index],
+            _back_alvo_y,
+            0.2
+        );
+
+        if (abs(partida_barra_back_desloc_x[_back_index] - _back_alvo_x) < 0.1) {
+            partida_barra_back_desloc_x[_back_index] = _back_alvo_x;
+        }
+
+        if (abs(partida_barra_back_desloc_y[_back_index] - _back_alvo_y) < 0.1) {
+            partida_barra_back_desloc_y[_back_index] = _back_alvo_y;
+        }
+
+        draw_sprite_ext(
+            spr_barra_back,
+            _barra_index,
+            _barra_x + partida_barra_back_desloc_x[_back_index],
+            _barra_y + partida_barra_back_desloc_y[_back_index],
+            _barra_escala,
+            _barra_escala,
+            0,
+            c_white,
+            1
+        );
+    }
+
+
+    // --------------------------------------------------
+    // DESENHAR FOTO DA STEAM
+    // DEPOIS DO SPR_BARRA_BACK
+    // ANTES DO SPR_BARRA
+    // --------------------------------------------------
+
+    var _avatar_hud = instance_find(
+        obj_partida_steam_avatars,
+        0
+    );
+	
+    if (_avatar_hud != noone) {
+	gpu_set_texfilter(true);
+        _avatar_hud.avatar_desenhar(
+            _session_id_jogador,
+            _barra_index,
+            _barra_x,
+            _barra_y,
+            _barra_largura,
+            _barra_altura
+        );
+    
+	gpu_set_texfilter(false);
+	}
+
+    // --------------------------------------------------
+    // DESENHAR BARRA NORMAL
+    // POR CIMA DA FOTO DA STEAM
+    // --------------------------------------------------
+
+    draw_sprite_ext(
+        spr_barra,
+        _barra_index,
+        _barra_x,
+        _barra_y,
+        _barra_escala,
+        _barra_escala,
+        0,
+        c_white,
+        1
+    );
+
+
+    // --------------------------------------------------
+    // DESENHAR ÍCONE ORIGINAL
+    // --------------------------------------------------
+
+    _desenhar_retrato(
+        _icone_jogador, _quadro, _icone_x, _icone_y,
+        _icone_escala_x, _icone_escala_final, _paleta_jogador[$ _barra_cor]
+    );
+
+    // --------------------------------------------------
+    // CÓPIA ESCURECIDA DO ÍCONE
+    // --------------------------------------------------
+
+    var _icone_alpha_escuro = 0.5;
+
+    if (_icone_e_turno) {
+        _icone_alpha_escuro = 0;
+    }
+
+    if (_icone_alpha_escuro > 0) {
+
+        draw_sprite_ext(
+            _icone_jogador,
+            _quadro,
+            _icone_x,
+            _icone_y,
+            _icone_escala_x,
+            _icone_escala_final,
+            0,
+            c_black,
+            _icone_alpha_escuro
+        );
+    }
+
+    // --------------------------------------------------
+    // POSICIONAMENTO DO NOME
+    // --------------------------------------------------
+
+    var tx;
+    var ty;
+
+    if (_barra_index == 0 || _barra_index == 2) {
+        tx = 85;
+    }
+    else {
+        tx = -85;
+    }
+
+    if (_barra_index <= 1) {
+        ty = -30;
+    }
+    else {
+        ty = -15;
+    }
+
+    var _texto_x = tx + _barra_x + _barra_largura / 2;
+    var _texto_y = ty + _barra_y + _barra_altura / 2;
+
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+
+    var color_text_bar = [
+        make_colour_rgb(36,21,39),
+        make_colour_rgb(25,51,45),
+        make_colour_rgb(52,28,39),
+        make_colour_rgb(23,32,56)
+    ];
+
+    draw_set_color(c_white);
+    draw_set_font(fnt_pixelari);
+
+    draw_text_transformed_contour(
+        _texto_x,
+        _texto_y,
+        _nome_jogador,
+        .2,
+        .2,
+        0,
+        4,
+        c_white,
+        color_text_bar[_barra_index]
+    );
+
+    var _mx;
+    var _my;
+
+    if (_barra_index == 0) {
+        _mx = 10;
+        _my = 50;
+    }
+    else if (_barra_index == 1) {
+        _mx = -10;
+        _my = 50;
+    }
+    else if (_barra_index == 2) {
+        _mx = 10;
+        _my = 55;
+    }
+    else if (_barra_index == 3) {
+        _mx = 0;
+        _my = 55;
+    }
+
+    // Dinheiro do jogador.
+    var _texto_dinheiro = partida_formatar_dinheiro(_dinheiro_jogador);
+
+    draw_text_transformed_contour(
+        _texto_x + _mx,
+        _texto_y + _my,
+        _texto_dinheiro,
+        .16,
+        .16,
+        0,
+        3,
+        c_white,
+        color_text_bar[_barra_index]
+    );
+
+    // --------------------------------------------------
+    // ANIMAÇÃO DE GANHO/PERDA DE DINHEIRO
+    // --------------------------------------------------
+
+    for (
+        var _ganho_index = 0;
+        _ganho_index < array_length(partida_dinheiro_animacoes);
+        _ganho_index++
+    ) {
+
+        var _ganho = partida_dinheiro_animacoes[_ganho_index];
+
+        if (
+            _ganho.session_id == _session_id_jogador &&
+            _ganho.start_ms >= 0 &&
+            !partida_popup_ativo
+        ) {
+
+            var _tempo_ganho = current_time - _ganho.start_ms;
+
+            var _alpha_ganho = 1;
+
+            if (_tempo_ganho > 1000) {
+                _alpha_ganho = 1 - ((_tempo_ganho - 1000) / 1000);
+            }
+
+            _alpha_ganho = clamp(_alpha_ganho, 0, 1);
+
+            var _direcao_ganho = 1;
+
+            if (_barra_index >= 2) {
+                _direcao_ganho = -1;
+            }
+
+            var _movimento_ganho = (_tempo_ganho / 2000) * 35;
+
+            var _offset_ganho_y = -30;
+
+            if (_barra_index <= 1) {
+                _offset_ganho_y = 5;
+            }
+
+            var _ganho_x = _texto_x + _mx;
+
+            var _ganho_y =
+                _texto_y + _my + _offset_ganho_y +
+                (_movimento_ganho * _direcao_ganho);
+
+            var _sinal_dinheiro = "+";
+
+            if (_ganho.negative) {
+                _sinal_dinheiro = "-";
+            }
+
+            var _texto_ganho =
+                _sinal_dinheiro +
+                partida_formatar_dinheiro(_ganho.amount);
+
+            draw_set_alpha(_alpha_ganho);
+            draw_set_font(fnt_pixelari);
+            draw_set_halign(fa_center);
+            draw_set_valign(fa_middle);
+
+            draw_text_transformed_contour(
+                _ganho_x,
+                _ganho_y,
+                _texto_ganho,
+                .16,
+                .16,
+                0,
+                3,
+                c_white,
+                color_text_bar[_barra_index]
+            );
+
+            draw_set_alpha(1);
+        }
+    }
+}
+
+// --------------------------------------------------
+// INFORMAÇÃO DO TURNO
+// --------------------------------------------------
+
+draw_set_halign(fa_center);
+draw_set_valign(fa_middle);
+
+var _turn_text = "Aguardando jogadores";
+
+for (var _i = 0; _i < array_length(partida_jogadores); _i++) {
+
+    if (
+        partida_jogadores[_i].session_id ==
+        partida_turno_atual
+    ) {
+
+        _turn_text = "Turno de: " + partida_jogadores[_i].name;
+        break;
+    }
+}
+
+draw_set_font(fnt_pixelari);
+
+draw_text_transformed_contour(
+    _gui_w / 2,
+    42,
+    _turn_text,
+    .2,.2,
+    0,
+    4,
+    c_white,
+    make_colour_rgb(16,20,31)
+);
+
+draw_set_font(-1);
+
+// --------------------------------------------------
+// ELEMENTOS DA PARTIDA
+// OCULTAR DURANTE OS POPUPS E MENU DA PRISÃO
+// --------------------------------------------------
+
+if (!partida_popup_ativo && !partida_prisao_menu_ativo) {
+
+ 
+    // --------------------------------------------------
+    // RESULTADO DOS DADOS
+    // VISÍVEL PARA TODOS OS JOGADORES
+    // --------------------------------------------------
+
+    var _autor_resultado = "";
+
+    var _resultado_dado1 = partida_dado1;
+    var _resultado_dado2 = partida_dado2;
+
+    if (_net != noone) {
+
+        if (_net.net_connected) {
+
+            var _estado_resultado =
+                colyseus_room_get_state(_net.net_room);
+
+            if (!is_undefined(_estado_resultado)) {
+
+                _autor_resultado = colyseus_schema_get(
+                    _estado_resultado,
+                    "lastRollBy"
+                );
+
+                _resultado_dado1 = colyseus_schema_get(
+                    _estado_resultado,
+                    "dice1"
+                );
+
+                _resultado_dado2 = colyseus_schema_get(
+                    _estado_resultado,
+                    "dice2"
+                );
+            }
+        }
+    }
+
+    // --------------------------------------------------
+    // SINCRONIZAR VALORES RECEBIDOS
+    // --------------------------------------------------
+
+    if (
+        !is_undefined(_resultado_dado1) &&
+        !is_undefined(_resultado_dado2)
+    ) {
+
+        partida_dado1 = _resultado_dado1;
+        partida_dado2 = _resultado_dado2;
+    }
+
+    // --------------------------------------------------
+    // VALIDAR RESULTADO
+    // --------------------------------------------------
+
+    var _resultado_dados_validos = (
+        partida_dado1 >= 1 &&
+        partida_dado1 <= 6 &&
+        partida_dado2 >= 1 &&
+        partida_dado2 <= 6
+    );
+
+    var _resultado_tem_autor = (
+        !is_undefined(_autor_resultado) &&
+        _autor_resultado != ""
+    );
+
+    // --------------------------------------------------
+    // EXIBIR PARA TODOS
+    // --------------------------------------------------
+
+    // NÃO verificar partida_jogador_preso aqui.
+    //
+    // O jogador local pode estar preso e ainda assim
+    // precisa enxergar a rolagem dos outros jogadores.
+
+    var _mostrar_resultado_dados = (
+        _resultado_dados_validos &&
+        _resultado_tem_autor
+    );
+
+
+    if (_mostrar_resultado_dados) {
+
+        // --------------------------------------------------
+        // CONFIGURAÇÕES DOS SPRITES
+        // --------------------------------------------------
+
+        var _contador_escala =
+            partida_escala_dados;
+
+        var _contador_largura =
+            sprite_get_width(spr_dado_contador) *
+            _contador_escala;
+
+        var _contador_altura =
+            sprite_get_height(spr_dado_contador) *
+            _contador_escala;
+
+        var _contador_espacamento =
+            partida_espacamento_dados;
+
+        var _contador_grupo_largura =
+            (_contador_largura * 2) +
+            _contador_espacamento;
+
+        var _contador_x =
+            (_gui_w - _contador_grupo_largura) / 2;
+
+        var _contador_y =
+            _gui_h / 2 -
+            _contador_altura / 2 +
+            35;
+
+        // --------------------------------------------------
+        // PRIMEIRO DADO
+        // --------------------------------------------------
+
+        draw_sprite_ext(
+            spr_dado_contador,
+            partida_dado1 - 1,
+            _contador_x +
+                sprite_get_xoffset(spr_dado_contador) *
+                _contador_escala,
+            _contador_y +
+                sprite_get_yoffset(spr_dado_contador) *
+                _contador_escala,
+            _contador_escala,
+            _contador_escala,
+            0,
+            c_white,
+            1
+        );
+
+        // --------------------------------------------------
+        // SEGUNDO DADO
+        // --------------------------------------------------
+
+        var _contador_direita_x =
+            _contador_x +
+            _contador_largura +
+            _contador_espacamento;
+
+        draw_sprite_ext(
+            spr_dado_contador,
+            partida_dado2 - 1,
+            _contador_direita_x +
+                sprite_get_xoffset(spr_dado_contador) *
+                _contador_escala,
+            _contador_y +
+                sprite_get_yoffset(spr_dado_contador) *
+                _contador_escala,
+            _contador_escala,
+            _contador_escala,
+            0,
+            c_white,
+            1
+        );
+
+        // --------------------------------------------------
+        // NÚMERO DO RESULTADO
+        // --------------------------------------------------
+
+        // Utilizar a soma real dos dados recebidos.
+        // Se houver animação de contagem válida,
+        // continuar exibindo essa animação.
+
+        var _resultado_real =
+            partida_dado1 + partida_dado2;
+
+        var _valor_contador =
+            _resultado_real;
+
+        if (
+            partida_contador_ativo &&
+            partida_contador_resultado == _resultado_real
+        ) {
+
+            _valor_contador =
+                partida_contador_valor;
+        }
+
+        // --------------------------------------------------
+        // DESENHAR RESULTADO
+        // --------------------------------------------------
+
+        draw_set_font(fnt_pixelari);
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+
+        draw_text_transformed_contour(
+            _gui_w / 2,
+            _contador_y - 35,
+            string(_valor_contador),
+            0.35,
+            0.35,
+            0,
+            4,
+            c_white,
+            make_colour_rgb(16, 20, 31)
+        );
+
+        draw_set_font(-1);
+    }
+
+
+    // --------------------------------------------------
+    // DESENHAR OS DOIS DADOS ANIMADOS
+    // --------------------------------------------------
+
+    if (partida_dados_visiveis) {
+
+        var _escala = partida_escala_dados;
+
+        var _dado_largura = sprite_get_width(spr_dado1) * _escala;
+        var _dado_altura = sprite_get_height(spr_dado1) * _escala;
+
+        var _grupo_largura =
+            (_dado_largura * 2) +
+            partida_espacamento_dados;
+
+        var _dados_x = (_gui_w - _grupo_largura) / 2;
+        var _dados_y = (_gui_h - _dado_altura) / 2;
+
+        var _indice_dados = partida_dados_indice_animacao;
+        var _angulo_dados = partida_dados_angulo;
+
+        draw_sprite_ext(
+            spr_dado1,
+            _indice_dados,
+            _dados_x + sprite_get_xoffset(spr_dado1) * _escala,
+            _dados_y + sprite_get_yoffset(spr_dado1) * _escala,
+            _escala,
+            _escala,
+            _angulo_dados,
+            c_white,
+            1
+        );
+
+        var _direita_x =
+            _dados_x +
+            _dado_largura +
+            partida_espacamento_dados;
+
+        draw_sprite_ext(
+            spr_dado2,
+            _indice_dados,
+            _direita_x + sprite_get_xoffset(spr_dado2) * _escala,
+            _dados_y + sprite_get_yoffset(spr_dado2) * _escala,
+            _escala,
+            _escala,
+            _angulo_dados,
+            c_white,
+            1
+        );
+    }
+
+    // --------------------------------------------------
+    // BOTÃO PRINCIPAL — ENCERRAR TURNO
+    // --------------------------------------------------
+
+    var _button_x1 = _gui_w / 2 - 150;
+    var _button_y1 = _gui_h - 115;
+
+    var _button_x2 = _gui_w / 2 + 150;
+    var _button_y2 = _gui_h - 45;
+
+    // --------------------------------------------------
+    // BOTÃO VERDE: MANTER O ENCERRAR TURNO ORIGINAL
+    // --------------------------------------------------
+
+    if (partida_botao_ativo) {
+
+        draw_set_color(make_color_rgb(45, 120, 65));
+
+        draw_roundrect(
+            _button_x1,
+            _button_y1,
+            _button_x2,
+            _button_y2,
+            false
+        );
+
+        draw_set_color(c_white);
+
+        draw_text(
+            _gui_w / 2,
+            (_button_y1 + _button_y2) / 2,
+            partida_botao_texto
+        );
+    }
+    // --------------------------------------------------
+    // SUA VEZ, ANTES DE ENCERRAR: MOSTRAR SÓ TEXTOS
+    // --------------------------------------------------
+    else if (
+        partida_e_meu_turno &&
+        !partida_rolagem_solicitada &&
+        !partida_tem_rolagem
+    ) {
+
+        // Alinhar abaixo do grupo de dados animados.
+        var _aviso_dados_altura =
+            sprite_get_height(spr_dado1) * partida_escala_dados;
+
+        var _aviso_texto_x = _gui_w / 2;
+        var _aviso_texto_y =
+            _gui_h / 2 + _aviso_dados_altura / 2 -35;
+
+        draw_set_font(fnt_pixelari);
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+
+        draw_text_transformed_contour(
+            _aviso_texto_x,
+            _aviso_texto_y,
+            "Sua vez",
+            0.2,
+            0.2,
+            0,
+            4,
+            c_white,
+            make_colour_rgb(16, 20, 31)
+        );
+
+        // Contagem exibida somente enquanto aguarda a rolagem.
+        if (
+            partida_contagem_rolagem >= 0 &&
+            !partida_tem_rolagem &&
+            !partida_rolagem_solicitada
+        ) {
+
+            draw_text_transformed_contour(
+                _aviso_texto_x,
+                _aviso_texto_y + 40,
+                string(partida_contagem_rolagem),
+                0.2,
+                0.2,
+                0,
+                4,
+                c_yellow,
+                make_colour_rgb(16, 20, 31)
+            );
+        }
+
+        draw_set_font(-1);
+        draw_set_color(c_white);
+    }
+    // Se não for sua vez, não desenhar aviso nenhum.
+
+}
+
+// --------------------------------------------------
+// POPUP DO PRIMEIRO JOGADOR
+// --------------------------------------------------
+
+if (partida_mostrar_primeiro_jogador) {
+
+    var _popup_centro_x = _gui_w / 2;
+    var _popup_centro_y = _gui_h / 2;
+
+    var _popup_escala = 4;
+
+    var _popup_largura =
+        sprite_get_width(spr_msg) * _popup_escala;
+
+    var _popup_altura =
+        sprite_get_height(spr_msg) * _popup_escala;
+
+    draw_sprite_ext(
+        spr_msg,
+        0,
+        _popup_centro_x,
+        _popup_centro_y,
+        _popup_escala,
+        _popup_escala,
+        0,
+        c_white,
+        1
+    );
+
+    var _popup_icone = -1;
+    var _popup_icone_cor = "red";
+
+    for (
+        var _popup_index = 0;
+        _popup_index < array_length(partida_jogadores);
+        _popup_index++
+    ) {
+
+        if (
+            partida_jogadores[_popup_index].session_id ==
+            partida_primeiro_jogador_session_id
+        ) {
+
+            _popup_icone = partida_jogadores[_popup_index].icon;
+            _popup_icone_cor = partida_jogadores[_popup_index].color;
+            break;
+        }
+    }
+
+    var _texto_primeiro_jogador = "";
+
+    if (
+        partida_primeiro_jogador_session_id ==
+        _meu_session_id
+    ) {
+
+        _texto_primeiro_jogador =
+            "Voce comecara a partida!";
+
+    }
+    else {
+
+        _texto_primeiro_jogador =
+            partida_primeiro_jogador_nome +
+            "\ncomecara a partida!";
+
+    }
+
+    draw_set_font(fnt_pixelari);
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+
+    draw_text_transformed_contour(
+        _popup_centro_x,
+        _popup_centro_y - _popup_altura * 0.3,
+        _texto_primeiro_jogador,
+        0.25,
+        0.25,
+        0,
+        4,
+        c_white,
+        make_colour_rgb(16,20,31)
+    );
+
+    if (_popup_icone != -1) {
+
+        var _popup_icone_largura = sprite_get_width(_popup_icone);
+        var _popup_icone_altura = sprite_get_height(_popup_icone);
+
+        var _popup_icone_escala = min(
+            (_popup_largura * 0.25) / _popup_icone_largura,
+            (_popup_altura * 0.28) / _popup_icone_altura
+        ) * 2.4;
+
+        var _popup_icone_largura_final =
+            _popup_icone_largura * _popup_icone_escala;
+
+        var _popup_icone_altura_final =
+            _popup_icone_altura * _popup_icone_escala;
+
+        var _popup_icone_x =
+            _popup_centro_x - _popup_icone_largura_final / 2;
+
+        var _popup_icone_y =
+            _popup_centro_y + _popup_altura * 0.06;
+
+        _desenhar_retrato(
+            _popup_icone, _quadro, _popup_icone_x, _popup_icone_y - 100,
+            _popup_icone_escala, _popup_icone_escala, _paleta_jogador[$ _popup_icone_cor]
+        );
+    }
+}
+
+// --------------------------------------------------
+// POPUP DA ROLAGEM EXTRA
+// --------------------------------------------------
+
+if (partida_mostrar_rolagem_extra) {
+
+    var _extra_popup_centro_x = _gui_w / 2;
+    var _extra_popup_centro_y = _gui_h / 2;
+
+    var _extra_popup_escala = 4;
+
+    var _extra_popup_largura =
+        sprite_get_width(spr_msg) * _extra_popup_escala;
+
+    var _extra_popup_altura =
+        sprite_get_height(spr_msg) * _extra_popup_escala;
+
+    draw_sprite_ext(
+        spr_msg,
+        0,
+        _extra_popup_centro_x,
+        _extra_popup_centro_y,
+        _extra_popup_escala,
+        _extra_popup_escala,
+        0,
+        c_white,
+        1
+    );
+
+    var _extra_popup_icone = -1;
+    var _extra_popup_icone_cor = "red";
+
+    for (
+        var _extra_popup_index = 0;
+        _extra_popup_index < array_length(partida_jogadores);
+        _extra_popup_index++
+    ) {
+
+        if (
+            partida_jogadores[_extra_popup_index].session_id ==
+            partida_rolagem_extra_session_id
+        ) {
+
+            _extra_popup_icone =
+                partida_jogadores[_extra_popup_index].icon;
+            _extra_popup_icone_cor = partida_jogadores[_extra_popup_index].color;
+
+            break;
+        }
+    }
+
+    var _texto_motivo_extra = "";
+
+    if (partida_rolagem_extra_motivo == "start") {
+        _texto_motivo_extra = "Bem vindo ao inicio";
+    }
+    else if (partida_rolagem_extra_motivo == "doubles") {
+        _texto_motivo_extra = "Duplas";
+    }
+
+    var _texto_rolagem_extra = "";
+
+    if (
+        partida_rolagem_extra_session_id ==
+        _meu_session_id
+    ) {
+
+        _texto_rolagem_extra =
+            _texto_motivo_extra +
+            "\nvoce ganhou uma \nrolagem de dados extra";
+
+    }
+    else {
+
+        _texto_rolagem_extra =
+            _texto_motivo_extra +
+            "\n" +
+            partida_rolagem_extra_nome +
+            " ganhou uma \nrolagem de dados extra";
+
+    }
+
+    draw_set_font(fnt_pixelari);
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+
+    draw_text_transformed_contour(
+        _extra_popup_centro_x,
+        _extra_popup_centro_y - _extra_popup_altura * 0.3,
+        _texto_rolagem_extra,
+        0.22,
+        0.22,
+        0,
+        4,
+        c_white,
+        make_colour_rgb(16,20,31)
+    );
+
+    // --------------------------------------------------
+    // DADOS AO LADO DO TEXTO DO POPUP DE ROLAGEM EXTRA
+    // --------------------------------------------------
+
+    if (
+        partida_rolagem_extra_motivo == "doubles" &&
+        partida_dado1 >= 1 &&
+        partida_dado1 <= 6 &&
+        partida_dado2 >= 1 &&
+        partida_dado2 <= 6
+    ) {
+
+        var _escala_dados_popup = 1.9;
+
+        var _dados_popup_y =
+            _extra_popup_centro_y - _extra_popup_altura * 0.12;
+
+        var _distancia_dados_popup = 90;
+
+        draw_sprite_ext(
+            spr_dado_contador,
+            partida_dado1 - 1,
+            _extra_popup_centro_x - _distancia_dados_popup - 20,
+            _dados_popup_y - 140,
+            _escala_dados_popup,
+            _escala_dados_popup,
+            0,
+            c_white,
+            1
+        );
+
+        draw_sprite_ext(
+            spr_dado_contador,
+            partida_dado2 - 1,
+            _extra_popup_centro_x + _distancia_dados_popup - 20,
+            _dados_popup_y - 140,
+            _escala_dados_popup,
+            _escala_dados_popup,
+            0,
+            c_white,
+            1
+        );
+    }
+
+    // --------------------------------------------------
+    // ÍCONE DO JOGADOR PREMIADO
+    // --------------------------------------------------
+
+    if (_extra_popup_icone != -1) {
+
+        var _extra_icone_largura =
+            sprite_get_width(_extra_popup_icone);
+
+        var _extra_icone_altura =
+            sprite_get_height(_extra_popup_icone);
+
+        var _extra_icone_escala = min(
+            (_extra_popup_largura * 0.25) / _extra_icone_largura,
+            (_extra_popup_altura * 0.28) / _extra_icone_altura
+        ) * 2.4;
+
+        var _extra_icone_largura_final =
+            _extra_icone_largura * _extra_icone_escala;
+
+        var _extra_icone_x =
+            _extra_popup_centro_x - _extra_icone_largura_final / 2;
+
+        var _extra_icone_y =
+            _extra_popup_centro_y + _extra_popup_altura * 0.06;
+
+        _desenhar_retrato(
+            _extra_popup_icone, _quadro, _extra_icone_x, _extra_icone_y - 100,
+            _extra_icone_escala, _extra_icone_escala, _paleta_jogador[$ _extra_popup_icone_cor]
+        );
+    }
+}
+
+
+// --------------------------------------------------
+// POPUP DE ANÚNCIO DA PRISÃO
+// --------------------------------------------------
+
+if (partida_mostrar_prisao) {
+
+    var _prison_popup_center_x = _gui_w / 2;
+    var _prison_popup_center_y = _gui_h / 2;
+
+    var _prison_popup_scale = 4;
+
+    var _prison_popup_width =
+        sprite_get_width(spr_msg) * _prison_popup_scale;
+
+    var _prison_popup_height =
+        sprite_get_height(spr_msg) * _prison_popup_scale;
+
+    // --------------------------------------------------
+    // FUNDO DO POPUP
+    // --------------------------------------------------
+
+    draw_sprite_ext(
+        spr_msg,
+        0,
+        _prison_popup_center_x,
+        _prison_popup_center_y,
+        _prison_popup_scale,
+        _prison_popup_scale,
+        0,
+        c_white,
+        1
+    );
+
+    // --------------------------------------------------
+    // IDENTIFICAR ÍCONE DO JOGADOR
+    // --------------------------------------------------
+
+    var _prison_popup_icon = -1;
+    var _prison_popup_icon_cor = "red";
+
+    for (
+        var _prison_icon_index = 0;
+        _prison_icon_index < array_length(partida_jogadores);
+        _prison_icon_index++
+    ) {
+
+        if (
+            partida_jogadores[_prison_icon_index].session_id ==
+            partida_prisao_session_id
+        ) {
+
+            _prison_popup_icon =
+                partida_jogadores[_prison_icon_index].icon;
+            _prison_popup_icon_cor = partida_jogadores[_prison_icon_index].color;
+
+            break;
+        }
+    }
+
+    // --------------------------------------------------
+    // DEFINIR TEXTO DO POPUP
+    // --------------------------------------------------
+
+    var _prison_popup_text = "";
+
+    if (partida_prisao_motivo == "triple_doubles") {
+
+        _prison_popup_text =
+            "Voce fez 3 duplas\n" +
+            "seguidas va para\n" +
+            "prisao";
+
+    }
+    else if (partida_prisao_session_id == _meu_session_id) {
+
+        _prison_popup_text = "Voce foi preso!!!";
+
+    }
+    else {
+
+        _prison_popup_text =
+            partida_prisao_nome +
+            "\ncaiu na prisao!!!";
+    }
+
+    // --------------------------------------------------
+    // DESENHAR TEXTO
+    // --------------------------------------------------
+
+    draw_set_font(fnt_pixelari);
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+
+    draw_text_transformed_contour(
+        _prison_popup_center_x,
+        _prison_popup_center_y - _prison_popup_height * 0.3,
+        _prison_popup_text,
+        0.25,
+        0.25,
+        0,
+        4,
+        c_white,
+        make_colour_rgb(16, 20, 31)
+    );
+
+    // --------------------------------------------------
+    // DESENHAR ÍCONE
+    // --------------------------------------------------
+
+    if (_prison_popup_icon != -1) {
+
+        var _prison_icon_width =
+            sprite_get_width(_prison_popup_icon);
+
+        var _prison_icon_height =
+            sprite_get_height(_prison_popup_icon);
+
+        var _prison_icon_scale = min(
+            (_prison_popup_width * 0.25) / _prison_icon_width,
+            (_prison_popup_height * 0.28) / _prison_icon_height
+        ) * 2.4;
+
+        var _prison_icon_width_final =
+            _prison_icon_width * _prison_icon_scale;
+
+        var _prison_icon_x =
+            _prison_popup_center_x -
+            _prison_icon_width_final / 2;
+
+        var _prison_icon_y =
+            _prison_popup_center_y +
+            _prison_popup_height * 0.06;
+
+        _desenhar_retrato(
+            _prison_popup_icon, _quadro, _prison_icon_x, _prison_icon_y - 100,
+            _prison_icon_scale, _prison_icon_scale, _paleta_jogador[$ _prison_popup_icon_cor]
+        );
+    }
+}
+
+
+// --------------------------------------------------
+// MENU DA PRISÃO
+// --------------------------------------------------
+
+if (partida_prisao_menu_ativo) {
+
+    var _prison_menu_center_x = _gui_w / 2;
+    var _prison_menu_center_y = _gui_h / 2;
+
+    var _prison_menu_scale = 4;
+
+    var _prison_menu_width =
+        sprite_get_width(spr_msg) * _prison_menu_scale;
+
+    var _prison_menu_height =
+        sprite_get_height(spr_msg) * _prison_menu_scale;
+
+    draw_sprite_ext(
+        spr_msg,
+        0,
+        _prison_menu_center_x,
+        _prison_menu_center_y,
+        _prison_menu_scale,
+        _prison_menu_scale,
+        0,
+        c_white,
+        1
+    );
+
+    // Título.
+    draw_set_font(fnt_pixelari);
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+
+    draw_text_transformed_contour(
+        _prison_menu_center_x,
+        _prison_menu_center_y - _prison_menu_height * 0.32,
+        "PRISAO",
+        0.35,
+        0.35,
+        0,
+        4,
+        c_white,
+        make_colour_rgb(16,20,31)
+    );
+
+    // --------------------------------------------------
+    // BOTÕES DA PRISÃO
+    // --------------------------------------------------
+
+    var _prison_button_scale = 2.5;
+
+    var _prison_button_width =
+        sprite_get_width(spr_botao2) * _prison_button_scale;
+
+    var _prison_button_height =
+        sprite_get_height(spr_botao2) * _prison_button_scale;
+
+    var _prison_button_center_y =
+        _prison_menu_center_y + 10;
+
+    var _prison_button_texts = [
+        "tentar duplas",
+        "Pagar 200k",
+        "cobrar divida"
+    ];
+
+    // Posição atual do mouse na GUI.
+    var _prison_mouse_x = device_mouse_x_to_gui(0);
+    var _prison_mouse_y = device_mouse_y_to_gui(0);
+
+    for (
+        var _prison_button_index = 0;
+        _prison_button_index < 3;
+        _prison_button_index++
+    ) {
+
+        var _prison_button_x = _prison_menu_center_x;
+
+        var _prison_button_y =
+            _prison_button_center_y +
+            ((_prison_button_index - 1) * _prison_button_height * 1.5);
+
+        var _prison_button_alpha = 1;
+
+        if (partida_prisao_acao_solicitada) {
+            _prison_button_alpha = 0.55;
+        }
+
+        if (
+            _prison_button_index == 2 &&
+            partida_dividas_disponiveis <= 0
+        ) {
+            _prison_button_alpha = 0.35;
+        }
+
+        // Verificar se o mouse está sobre o botão.
+        var _prison_button_hover =
+            point_in_rectangle(
+                _prison_mouse_x,
+                _prison_mouse_y,
+                _prison_button_x - _prison_button_width / 2,
+                _prison_button_y - _prison_button_height / 2,
+                _prison_button_x + _prison_button_width / 2,
+                _prison_button_y + _prison_button_height / 2
+            );
+
+        var _prison_button_sprite_index = 0;
+
+        if (_prison_button_hover) {
+            _prison_button_sprite_index = 1;
+        }
+
+        draw_sprite_ext(
+            spr_botao2,
+            _prison_button_sprite_index,
+            _prison_button_x,
+            _prison_button_y,
+            _prison_button_scale,
+            _prison_button_scale,
+            0,
+            c_white,
+            _prison_button_alpha
+        );
+
+        draw_set_alpha(_prison_button_alpha);
+        draw_set_font(fnt_pixelari);
+        draw_set_halign(fa_center);
+        draw_set_valign(fa_middle);
+
+        draw_text_transformed_contour(
+            _prison_button_x,
+            _prison_button_y,
+            _prison_button_texts[_prison_button_index],
+            0.19,
+            0.19,
+            0,
+            3,
+            c_white,
+            make_colour_rgb(16,20,31)
+        );
+
+        draw_set_alpha(1);
+    }
+}
+
+// POPUP DE COMPRA / MELHORIA
+if (_net != noone && _net.net_connected &&
+    variable_instance_exists(id, "partida_compra_oferta") && !is_undefined(partida_compra_oferta) &&
+    variable_instance_exists(id, "partida_compra_layout")) {
+
+    var _oferta = partida_compra_oferta;
+    var _lc = partida_compra_layout;
+    var _ec = _lc.escala;
+    var _cursor_x = device_mouse_x_to_gui(0);
+    var _cursor_y = device_mouse_y_to_gui(0);
+    var _centro_c = _lc.x + _lc.w * 0.5;
+    var _borda_c = make_color_rgb(192, 119, 138);
+    var _ouro_c = make_color_rgb(255, 224, 133);
+
+    draw_set_color(c_black);
+    draw_set_alpha(0.58);
+    draw_rectangle(0, 0, _gui_w, _gui_h, false);
+    draw_set_alpha(1);
+    draw_set_color(make_color_rgb(49, 23, 39));
+    draw_rectangle(_lc.x, _lc.y, _lc.x + _lc.w, _lc.y + _lc.h, false);
+    draw_set_color(_borda_c);
+    draw_rectangle(_lc.x, _lc.y, _lc.x + _lc.w, _lc.y + _lc.h, true);
+
+    draw_set_halign(fa_center);
+    draw_set_valign(fa_middle);
+    draw_set_color(c_white);
+    draw_set_font(fnt_pixelari_large);
+    draw_text_transformed(_centro_c, _lc.y + 34 * _ec,
+        _oferta.upgrade ? "Melhorar propriedade" : "Comprar casa", _ec, _ec, 0);
+    draw_set_font(fnt_pixelari_medium);
+    draw_text_transformed(_centro_c, _lc.y + 75 * _ec, _oferta.name, _ec, _ec, 0);
+
+    var _casa_fase = floor(current_time * 3 / 1000) mod 4;
+    var _casa_quadro = min(_casa_fase, 4 - _casa_fase);
+    var _tom_casa = _paleta_jogador[$ _oferta.color];
+
+    for (var _i_c = 0; _i_c < array_length(_oferta.options); _i_c++) {
+        var _opcao = _oferta.options[_i_c];
+        var _x_c = _lc.inicio_x + _i_c * _lc.passo;
+        var _y_c = _lc.linha_y;
+        var _dir_c = _x_c + _lc.largura_card;
+        var _baixo_c = _y_c + _lc.altura_card;
+        var _meio_c = (_x_c + _dir_c) * 0.5;
+        var _hover_c = point_in_rectangle(_cursor_x, _cursor_y, _x_c, _y_c, _dir_c, _baixo_c);
+        var _tem_saldo = partida_compra_saldo >= _opcao.price;
+
+        draw_set_color(make_color_rgb(70, 35, 53));
+        draw_rectangle(_x_c, _y_c, _dir_c, _baixo_c, false);
+        draw_set_color(_hover_c && _opcao.unlocked && _tem_saldo ? _ouro_c : _borda_c);
+        var _espessura = _hover_c ? 3 : 1;
+        for (var _borda_i = 0; _borda_i < _espessura; _borda_i++) {
+            draw_rectangle(_x_c + _borda_i, _y_c + _borda_i,
+                _dir_c - _borda_i, _baixo_c - _borda_i, true);
+        }
+
+        var _frame_c = _opcao.level == 1 ? _casa_quadro : _opcao.level + 1;
+        var _casa_y = _y_c + 65 * _ec;
+        draw_sprite_ext(spr_casa_1, _frame_c, _meio_c, _casa_y, _ec, _ec, 0,
+            _opcao.unlocked ? c_white : make_color_rgb(82, 82, 82), 1);
+        if (!is_undefined(_tom_casa)) {
+            shader_set(sh_customizacao_cor);
+            draw_sprite_ext(spr_casa_1_color, _frame_c, _meio_c, _casa_y, _ec, _ec, 0,
+                _tom_casa, _opcao.unlocked ? 1 : 0.30);
+            shader_reset();
+        }
+
+        draw_set_color(c_white);
+        draw_set_font(fnt_pixelari_medium);
+        draw_text_transformed(_meio_c, _y_c + 128 * _ec, "Nivel " + string(_opcao.level), _ec, _ec, 0);
+        draw_set_font(fnt_pixelari_small);
+        draw_text_transformed(_meio_c, _y_c + 154 * _ec, "$ " + string(_opcao.price), _ec, _ec, 0);
+
+        var _rotulo = !_opcao.unlocked ? "Apos 1 volta" : (_tem_saldo ? "" : "Saldo insuficiente");
+        if (_rotulo != "") {
+            draw_set_color(_ouro_c);
+            draw_text_transformed(_meio_c, _y_c + 179 * _ec, _rotulo, _ec, _ec, 0);
+        }
+    }
+
+	if (_oferta.upgrade) {
+	    var _sair_dir = _lc.recusar_x + _lc.recusar_w;
+	    var _sair_baixo = _lc.recusar_y + _lc.recusar_h;
+
+	    draw_set_color(point_in_rectangle(
+	        _cursor_x, _cursor_y,
+	        _lc.recusar_x, _lc.recusar_y, _sair_dir, _sair_baixo
+	    ) ? _ouro_c : _borda_c);
+
+	    draw_rectangle(_lc.recusar_x, _lc.recusar_y, _sair_dir, _sair_baixo, true);
+	    draw_set_color(c_white);
+	    draw_set_font(fnt_pixelari_medium);
+	    draw_text_transformed(_centro_c, (_lc.recusar_y + _sair_baixo) * 0.5,
+	        "Nao melhorar", _ec, _ec, 0);
+	} else if (partida_compra_segundos > 0) {
+	    draw_set_color(c_white);
+	    draw_set_font(fnt_pixelari_medium);
+	    draw_text_transformed(_centro_c, _lc.recusar_y + _lc.recusar_h * 0.5,
+	        "Tempo para comprar: " + string(partida_compra_segundos) + "s", _ec, _ec, 0);
+	}
+}
+
+// --------------------------------------------------
+// RESTAURAR CONFIGURAÇÕES DE DESENHO
+// --------------------------------------------------
+
+draw_set_alpha(1);
+draw_set_halign(fa_left);
+draw_set_valign(fa_top);
+draw_set_color(c_white);
+draw_set_font(-1);
+"
+
+obj_partida draw gui end:"
+/// obj_partida - Draw GUI End
+
+// --------------------------------------------------
+// INICIALIZAR CONTROLE DOS JOGADORES LIBERADOS
+// --------------------------------------------------
+
+if (!variable_instance_exists(id, "partida_prisao_estados_previos")) {
+
+    partida_prisao_estados_previos = [];
+    partida_resultado_pos_prisao_ativo = false;
+    partida_resultado_pos_prisao_turno = "";
+    partida_resultado_pos_prisao_debug = "";
+}
+
+// --------------------------------------------------
+// VERIFICAR CONEXÃO
+// --------------------------------------------------
+
+var _net = instance_find(obj_network_manager, 0);
+
+if (_net == noone) exit;
+if (!_net.net_connected) exit;
+
+var _state = colyseus_room_get_state(_net.net_room);
+
+if (is_undefined(_state)) exit;
+
+// --------------------------------------------------
+// LER RESULTADO DIRETAMENTE DO SERVIDOR
+// --------------------------------------------------
+
+var _current_turn = colyseus_schema_get(
+    _state,
+    "currentTurn"
+);
+
+var _has_rolled = colyseus_schema_get(
+    _state,
+    "hasRolled"
+);
+
+var _dice1 = colyseus_schema_get(
+    _state,
+    "dice1"
+);
+
+var _dice2 = colyseus_schema_get(
+    _state,
+    "dice2"
+);
+
+var _last_roll_by = colyseus_schema_get(
+    _state,
+    "lastRollBy"
+);
+
+// --------------------------------------------------
+// REINICIAR CONTROLE QUANDO O TURNO MUDAR
+// --------------------------------------------------
+
+if (partida_resultado_pos_prisao_turno != _current_turn) {
+
+    partida_resultado_pos_prisao_turno = _current_turn;
+    partida_resultado_pos_prisao_ativo = false;
+    partida_resultado_pos_prisao_debug = "";
+}
+
+// --------------------------------------------------
+// DETECTAR JOGADORES QUE SAÍRAM DA PRISÃO
+// --------------------------------------------------
+
+for (
+    var _i = 0;
+    _i < array_length(_net.net_players);
+    _i++
+) {
+
+    var _session_id = _net.net_players[_i].session_id;
+
+    var _player_state = colyseus_map_get(
+        _state,
+        "players",
+        _session_id
+    );
+
+    if (is_undefined(_player_state)) continue;
+
+    var _in_prison = (
+        colyseus_schema_get(
+            _player_state,
+            "inPrison"
+        ) == true
+    );
+
+    var _registro_index = -1;
+
+    for (
+        var _j = 0;
+        _j < array_length(partida_prisao_estados_previos);
+        _j++
+    ) {
+
+        if (
+            partida_prisao_estados_previos[_j].session_id ==
+            _session_id
+        ) {
+
+            _registro_index = _j;
+            break;
+        }
+    }
+
+    if (_registro_index == -1) {
+
+        partida_prisao_estados_previos[
+            array_length(partida_prisao_estados_previos)
+        ] = {
+            session_id: _session_id,
+            preso: _in_prison
+        };
+
+    }
+    else {
+
+        var _registro =
+            partida_prisao_estados_previos[_registro_index];
+
+        // Detectar transição: preso -> livre.
+        if (
+            _registro.preso &&
+            !_in_prison &&
+            _session_id == _current_turn
+        ) {
+
+            partida_resultado_pos_prisao_ativo = true;
+
+            show_debug_message(
+                "[DADOS PRISAO] Jogador liberado: " +
+                string(_session_id)
+            );
+        }
+
+        _registro.preso = _in_prison;
+
+        partida_prisao_estados_previos[
+            _registro_index
+        ] = _registro;
+    }
+}
+
+// --------------------------------------------------
+// MOSTRAR APENAS NO TURNO APÓS A LIBERAÇÃO
+// --------------------------------------------------
+
+if (!partida_resultado_pos_prisao_ativo) exit;
+
+// --------------------------------------------------
+// NÃO DESENHAR DURANTE POPUPS
+// --------------------------------------------------
+
+if (partida_popup_ativo) exit;
+
+// --------------------------------------------------
+// VALIDAR ROLAGEM RECEBIDA
+// --------------------------------------------------
+
+var _resultado_valido = (
+    _has_rolled == true &&
+    _last_roll_by == _current_turn &&
+    !is_undefined(_dice1) &&
+    !is_undefined(_dice2) &&
+    _dice1 >= 1 &&
+    _dice1 <= 6 &&
+    _dice2 >= 1 &&
+    _dice2 <= 6
+);
+
+// --------------------------------------------------
+// REGISTRAR ESTADO DOS DADOS
+// --------------------------------------------------
+
+var _debug_chave =
+    string(_has_rolled) + "|" +
+    string(_dice1) + "|" +
+    string(_dice2) + "|" +
+    string(_last_roll_by);
+
+if (
+    _debug_chave != partida_resultado_pos_prisao_debug
+) {
+
+    partida_resultado_pos_prisao_debug = _debug_chave;
+
+    show_debug_message(
+        "[DADOS PRISAO] hasRolled=" +
+        string(_has_rolled) +
+        " | dado1=" + string(_dice1) +
+        " | dado2=" + string(_dice2) +
+        " | autor=" + string(_last_roll_by) +
+        " | resultado_valido=" + string(_resultado_valido)
+    );
+}
+
+if (!_resultado_valido) exit;
+
+// --------------------------------------------------
+// POSIÇÃO E ESCALA DOS RESULTADOS
+// --------------------------------------------------
+
+var _gui_w = display_get_gui_width();
+var _gui_h = display_get_gui_height();
+
+var _escala = partida_escala_dados;
+
+var _dado_largura =
+    sprite_get_width(spr_dado_contador) * _escala;
+
+var _dado_altura =
+    sprite_get_height(spr_dado_contador) * _escala;
+
+var _grupo_largura =
+    _dado_largura * 2 +
+    partida_espacamento_dados;
+
+var _dados_x =
+    (_gui_w - _grupo_largura) / 2;
+
+var _dados_y =
+    _gui_h / 2 -
+    _dado_altura / 2 +
+    35;
+
+// --------------------------------------------------
+// PRIMEIRO DADO
+// --------------------------------------------------
+
+draw_sprite_ext(
+    spr_dado_contador,
+    _dice1 - 1,
+    _dados_x +
+        sprite_get_xoffset(spr_dado_contador) * _escala,
+    _dados_y +
+        sprite_get_yoffset(spr_dado_contador) * _escala,
+    _escala,
+    _escala,
+    0,
+    c_white,
+    1
+);
+
+// --------------------------------------------------
+// SEGUNDO DADO
+// --------------------------------------------------
+
+var _dados_direita_x =
+    _dados_x +
+    _dado_largura +
+    partida_espacamento_dados;
+
+draw_sprite_ext(
+    spr_dado_contador,
+    _dice2 - 1,
+    _dados_direita_x +
+        sprite_get_xoffset(spr_dado_contador) * _escala,
+    _dados_y +
+        sprite_get_yoffset(spr_dado_contador) * _escala,
+    _escala,
+    _escala,
+    0,
+    c_white,
+    1
+);
+
+// --------------------------------------------------
+// RESULTADO NUMÉRICO
+// --------------------------------------------------
+
+var _resultado = _dice1 + _dice2;
+
+if (
+    partida_contador_ativo &&
+    partida_contador_resultado == _resultado
+) {
+
+    _resultado = partida_contador_valor;
+}
+
+draw_set_font(fnt_pixelari);
+draw_set_halign(fa_center);
+draw_set_valign(fa_middle);
+
+draw_text_transformed_contour(
+    _gui_w / 2,
+    _dados_y - 35,
+    string(_resultado),
+    0.35,
+    0.35,
+    0,
+    4,
+    c_white,
+    make_colour_rgb(16, 20, 31)
+);
+
+// --------------------------------------------------
+// RESTAURAR CONFIGURAÇÕES DE DESENHO
+// --------------------------------------------------
+
+draw_set_font(-1);
+draw_set_halign(fa_left);
+draw_set_valign(fa_top);
+draw_set_color(c_white);
+draw_set_alpha(1);
+"
